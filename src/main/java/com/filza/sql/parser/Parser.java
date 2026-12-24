@@ -61,21 +61,34 @@ public class Parser {
     public Statement parseStatement() {
         Token token = peek();
         Statement stmt = switch (token.getType()) {
-            case CREATE -> parseCreate();
+            case CREATE, MAKE -> parseCreate();
             case DROP -> parseDrop();
+            case REMOVE -> parseRemove();
             case USE -> {
                 advance();
                 yield new Statement.UseDatabase(expectIdentifier("database name"));
             }
+            case OPEN -> {
+                advance();
+                match(TokenType.DATABASE);
+                yield new Statement.UseDatabase(expectIdentifier("database name"));
+            }
+            case CLOSE -> {
+                advance();
+                expect(TokenType.DATABASE, "DATABASE");
+                yield new Statement.CloseDatabase();
+            }
             case SHOW -> parseShow();
-            case DESCRIBE, DESC -> {
+            case DESCRIBE, DESC, INSPECT -> {
                 advance();
                 yield new Statement.DescribeTable(expectIdentifier("table name"));
             }
             case COUNT -> parseCountRows();
             case INSERT -> parseInsert();
+            case ADD -> parseAdd();
             case SELECT -> parseSelect();
-            case UPDATE -> parseUpdate();
+            case FIND -> parseFind();
+            case UPDATE, CHANGE -> parseUpdate();
             case DELETE -> parseDelete();
             case BEGIN -> {
                 advance();
@@ -109,13 +122,19 @@ public class Parser {
                 match(TokenType.TABLE);
                 yield new Statement.AnalyzeTable(expectIdentifier("table name"));
             }
-            default -> throw new ParseException("Unexpected token '" + token.getValue() + "' at start of statement", token);
+            default -> {
+                String raw = token.getType() == TokenType.EOF ? "end of input" : token.getValue();
+                String hint = ErrorSuggester.suggestCommand(token.getValue())
+                        .map(s -> "\nDid you mean '" + s + "'?")
+                        .orElse("\nType HELP or GUIDE to see valid FSQL commands.");
+                throw new ParseException("Unknown command '" + raw + "'." + hint, token);
+            }
         };
         return stmt;
     }
 
     private Statement parseCreate() {
-        expect(TokenType.CREATE, "CREATE");
+        Token verb = advance(); // CREATE or MAKE
         if (match(TokenType.DATABASE)) {
             return new Statement.CreateDatabase(expectIdentifier("database name"));
         }
@@ -132,7 +151,7 @@ public class Parser {
             expect(TokenType.RIGHT_PAREN, ")");
             return new Statement.CreateIndex(indexName, tableName, columnName, unique);
         }
-        throw new ParseException("Expected DATABASE, TABLE, or INDEX after CREATE", peek());
+        throw new ParseException("Expected DATABASE, TABLE, or INDEX after " + verb.getValue().toUpperCase(Locale.ROOT), peek());
     }
 
     private Statement.CreateTable parseCreateTableBody() {
@@ -199,14 +218,45 @@ public class Parser {
             return new Statement.DropTable(expectIdentifier("table name"));
         }
         if (match(TokenType.INDEX)) {
-            String indexName = expectIdentifier("index name");
-            String tableName = null;
-            if (match(TokenType.ON)) {
-                tableName = expectIdentifier("table name");
-            }
-            return new Statement.DropIndex(indexName, tableName);
+            return parseDropIndexBody();
         }
         throw new ParseException("Expected DATABASE, TABLE, or INDEX after DROP", peek());
+    }
+
+    private Statement parseRemove() {
+        Token removeTok = expect(TokenType.REMOVE, "REMOVE");
+        if (match(TokenType.DATABASE)) {
+            return new Statement.DropDatabase(expectIdentifier("database name"));
+        }
+        if (match(TokenType.TABLE)) {
+            return new Statement.DropTable(expectIdentifier("table name"));
+        }
+        if (match(TokenType.INDEX)) {
+            return parseDropIndexBody();
+        }
+        if (match(TokenType.FROM)) {
+            String tableName = expectIdentifier("table name");
+            Expression where = match(TokenType.WHERE) ? parseExpression() : null;
+            return new Statement.Delete(tableName, where);
+        }
+        String hintTarget = check(TokenType.IDENTIFIER) ? peek().getValue() : "<table>";
+        throw new ParseException(
+                "Ambiguous REMOVE statement.\n"
+                        + "Use one of:\n"
+                        + "  REMOVE DATABASE " + hintTarget + ";\n"
+                        + "  REMOVE TABLE " + hintTarget + ";\n"
+                        + "  REMOVE FROM " + hintTarget + " WHERE <condition>;",
+                removeTok
+        );
+    }
+
+    private Statement.DropIndex parseDropIndexBody() {
+        String indexName = expectIdentifier("index name");
+        String tableName = null;
+        if (match(TokenType.ON)) {
+            tableName = expectIdentifier("table name");
+        }
+        return new Statement.DropIndex(indexName, tableName);
     }
 
     private Statement parseShow() {
@@ -233,8 +283,10 @@ public class Parser {
 
     private Statement parseCountRows() {
         expect(TokenType.COUNT, "COUNT");
-        expect(TokenType.ROWS, "ROWS");
-        expect(TokenType.IN, "IN");
+        // Support both native 'COUNT <table>;' and SQL-inspired 'COUNT ROWS IN <table>;'
+        if (match(TokenType.ROWS)) {
+            expect(TokenType.IN, "IN");
+        }
         return new Statement.CountRows(expectIdentifier("table name"));
     }
 
@@ -255,6 +307,16 @@ public class Parser {
     private Statement.Insert parseInsert() {
         expect(TokenType.INSERT, "INSERT");
         expect(TokenType.INTO, "INTO");
+        return parseInsertBody();
+    }
+
+    private Statement.Insert parseAdd() {
+        expect(TokenType.ADD, "ADD");
+        expect(TokenType.TO, "TO");
+        return parseInsertBody();
+    }
+
+    private Statement.Insert parseInsertBody() {
         String tableName = expectIdentifier("table name");
 
         List<String> columns = new ArrayList<>();
@@ -282,6 +344,15 @@ public class Parser {
 
     private Statement.Select parseSelect() {
         expect(TokenType.SELECT, "SELECT");
+        return parseQueryBody(TokenType.FROM, "FROM");
+    }
+
+    private Statement.Select parseFind() {
+        expect(TokenType.FIND, "FIND");
+        return parseQueryBody(TokenType.IN, "IN");
+    }
+
+    private Statement.Select parseQueryBody(TokenType sourceKeyword, String sourceLabel) {
         boolean distinct = match(TokenType.DISTINCT);
 
         List<SelectItem> items = new ArrayList<>();
@@ -292,12 +363,14 @@ public class Parser {
         String tableName = null;
         String tableAlias = null;
         List<JoinClause> joins = new ArrayList<>();
-        if (match(TokenType.FROM)) {
+        if (match(sourceKeyword)) {
             tableName = expectIdentifier("table name");
             tableAlias = parseOptionalAlias();
             while (checkJoinStart()) {
                 joins.add(parseJoinClause());
             }
+        } else if (sourceKeyword == TokenType.IN && check(TokenType.FROM)) {
+            throw new ParseException("Use 'IN <table>' with FIND (e.g. FIND ALL IN tracks;), or use SELECT ... FROM.", peek());
         }
 
         Expression where = match(TokenType.WHERE) ? parseExpression() : null;
@@ -313,7 +386,7 @@ public class Parser {
         Expression having = match(TokenType.HAVING) ? parseExpression() : null;
 
         List<OrderByItem> orderBy = new ArrayList<>();
-        if (match(TokenType.ORDER)) {
+        if (match(TokenType.ORDER) || match(TokenType.SORT)) {
             expect(TokenType.BY, "BY");
             do {
                 Expression expr = parseExpression();
@@ -341,7 +414,7 @@ public class Parser {
     }
 
     private SelectItem parseSelectItem() {
-        if (match(TokenType.MULTIPLY)) {
+        if (match(TokenType.MULTIPLY) || match(TokenType.ALL)) {
             return SelectItem.star();
         }
         if (check(TokenType.IDENTIFIER) && peekAt(1).getType() == TokenType.DOT && peekAt(2).getType() == TokenType.MULTIPLY) {
@@ -392,7 +465,7 @@ public class Parser {
     }
 
     private Statement.Update parseUpdate() {
-        expect(TokenType.UPDATE, "UPDATE");
+        advance(); // UPDATE or CHANGE
         String tableName = expectIdentifier("table name");
         expect(TokenType.SET, "SET");
 
@@ -472,7 +545,7 @@ public class Parser {
             Expression high = parseAdditive();
             return new Expression.Between(left, low, high, negated);
         }
-        if (match(TokenType.IN)) {
+        if ((negated || peekAt(1).getType() == TokenType.LEFT_PAREN) && match(TokenType.IN)) {
             expect(TokenType.LEFT_PAREN, "(");
             List<Expression> values = new ArrayList<>();
             do {

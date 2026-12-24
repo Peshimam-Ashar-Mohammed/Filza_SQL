@@ -80,14 +80,14 @@ public class Shell {
 
     private String buildPrompt(boolean continuation) {
         if (continuation) {
-            return DIM + "   ...> " + RESET;
+            return DIM + "  ...> " + RESET;
         }
         String db = engine.getCurrentDatabaseName();
         String tx = engine.hasActiveTransaction() ? " [TX]" : "";
         if (db != null) {
-            return LAVENDER + db + tx + " " + PURPLE + BOLD + "FSQL> " + RESET;
+            return LAVENDER + BOLD + db + tx + "> " + RESET;
         }
-        return PURPLE + BOLD + "FSQL" + tx + "> " + RESET;
+        return PURPLE + BOLD + "filza" + tx + "> " + RESET;
     }
 
     private void printBanner() {
@@ -97,12 +97,12 @@ public class Shell {
         System.out.println(DIM + "       FSQL RUNTIME v0.1.0" + RESET);
         System.out.println();
         System.out.println(LAVENDER + "[ OK ] " + RESET + "Catalog & storage engine ready");
-        System.out.println(LAVENDER + "[ OK ] " + RESET + "FSQL lexer, parser & executor loaded");
+        System.out.println(LAVENDER + "[ OK ] " + RESET + "Native FSQL & SQL-compatible parser loaded");
         System.out.println(LAVENDER + "[ OK ] " + RESET + "B+ tree indexing & WAL recovery active");
         System.out.println(LAVENDER + "[ OK ] " + RESET + "Interactive shell started");
         System.out.println();
         System.out.println(WHITE + BOLD + "Welcome to FilzaDB v0.1.0" + RESET);
-        System.out.println(DIM + "Type HELP for commands, or enter FSQL statements ending with ';'." + RESET);
+        System.out.println(DIM + "Type GUIDE for a quick tour, HELP for commands, or EXAMPLES to explore." + RESET);
         System.out.println();
     }
 

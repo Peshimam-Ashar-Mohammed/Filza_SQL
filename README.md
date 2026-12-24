@@ -16,7 +16,7 @@ FilzaDB implements its own query language (**FSQL**), lexer, recursive-descent p
 - **Transactions & WAL Recovery:** `BEGIN [TRANSACTION]`, `COMMIT`, `ROLLBACK`, append-only `filza.wal` (`FLZW` + CRC32) with `FileChannel.force(true)` durability, startup REDO/UNDO crash recovery, and clean-shutdown checkpointing. (Isolation: single-writer local `READ COMMITTED`.)
 - **Safety, History & Undo:** `PREVIEW DELETE`/`UPDATE`, persistent `history.flog` (`FLZH` + CRC32), `SHOW HISTORY`, `UNDO LAST`, `UNDO <id>` with compensating WAL entries.
 - **Query Planner, Optimizer & Diagnostics:** `EXPLAIN` (displays `SeqScan` vs `IndexScan`), `PROFILE` (real measured `System.nanoTime()`, rows scanned, data pages read, index usage), `ANALYZE TABLE`.
-- **Interactive CLI:** Preserved purple/lavender ANSI theme, multi-line `;`-buffered input, active DB & `[TX]` prompt indicator, ASCII box table formatter, built-in commands (`HELP`, `SYNTAXES [topic]`, `VERSION`, `STATUS`, `ABOUT`, `SYSINFO`, `CLEAR`, `BANNER`, `TIME`, `EXIT`).
+- **Interactive CLI:** Preserved purple/lavender ANSI theme, dynamic database prompt (`filza>`, `music>`, `music [TX]>`), multi-line `;`-buffered input, ASCII box table formatter, built-in commands (`GUIDE`, `EXAMPLES`, `HELP [topic]`, `SYNTAXES [topic]`, `VERSION`, `STATUS`, `ABOUT`, `SYSINFO`, `CLEAR`, `BANNER`, `TIME`, `EXIT`).
 
 ---
 
@@ -46,35 +46,41 @@ java -cp target/classes com.filza.Main
 
 ---
 
-## Example FSQL Session
+## Example Native FSQL Session
 
 ```sql
-CREATE DATABASE filza;
-USE filza;
+MAKE DATABASE music;
+OPEN DATABASE music;
 
-CREATE TABLE users (
+MAKE TABLE tracks (
     id INT PRIMARY KEY,
-    name TEXT NOT NULL,
-    email TEXT UNIQUE,
-    age INT DEFAULT 18
+    title TEXT NOT NULL,
+    artist TEXT,
+    duration INT
 );
 
-INSERT INTO users VALUES
-    (1, 'Ashar', 'ashar@filza.dev', 19),
-    (2, 'Alex', 'alex@filza.dev', 22);
+ADD TO tracks VALUES
+    (1, 'Lose Yourself', 'Eminem', 326),
+    (2, 'Mockingbird', 'Eminem', 251),
+    (3, 'Stan', 'Eminem', 404);
 
-SELECT * FROM users ORDER BY age DESC;
-COUNT ROWS IN users;
+FIND ALL IN tracks;
+FIND title, duration IN tracks WHERE duration > 300 SORT BY duration ASC;
+COUNT tracks;
 
-PREVIEW DELETE FROM users WHERE age < 20;
-DELETE FROM users WHERE age < 20;
+CHANGE tracks SET artist = 'Marshall Mathers' WHERE id = 1;
+PREVIEW REMOVE FROM tracks WHERE id = 3;
+REMOVE FROM tracks WHERE id = 3;
 SHOW HISTORY;
 UNDO LAST;
 
-EXPLAIN SELECT * FROM users WHERE id = 1;
-PROFILE SELECT * FROM users WHERE id = 1;
-ANALYZE TABLE users;
+EXPLAIN FIND ALL IN tracks WHERE id = 1;
+PROFILE FIND ALL IN tracks WHERE artist = 'Eminem';
+ANALYZE tracks;
+CLOSE DATABASE;
 ```
+
+> Conventional SQL syntax (`CREATE`, `USE`, `INSERT`, `SELECT`, `UPDATE`, `DELETE`, `DROP`, `DESCRIBE`) continues to work identically through the exact same AST and execution pipeline. See [QUICKSTART.md](QUICKSTART.md) for a 2-minute beginner guide.
 
 ---
 
@@ -89,9 +95,10 @@ ANALYZE TABLE users;
 
 ## Documentation
 
+- [QUICKSTART.md](QUICKSTART.md) — 2-minute beginner walkthrough (music library example)
+- [FSQL_LANGUAGE.md](FSQL_LANGUAGE.md) — Complete native FSQL & SQL-compatible reference
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System design, pipeline, and isolation model
 - [STORAGE_FORMAT.md](STORAGE_FORMAT.md) — Custom binary file format specs (`.fdb`, `.fdt`, `.fidx`, `.wal`, `.flog`)
-- [FSQL_LANGUAGE.md](FSQL_LANGUAGE.md) — Complete FSQL language reference
 - [ROADMAP.md](ROADMAP.md) — Phase-by-phase completion status
 - [PROJECT_STATUS.md](PROJECT_STATUS.md) — Current build, test, and milestone tracking
 - [CHANGELOG.md](CHANGELOG.md) — Change history

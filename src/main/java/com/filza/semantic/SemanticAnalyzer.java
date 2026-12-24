@@ -7,6 +7,7 @@ import com.filza.catalog.DatabaseMetadata;
 import com.filza.catalog.TableMetadata;
 import com.filza.sql.ast.Expression;
 import com.filza.sql.ast.Statement;
+import com.filza.sql.parser.ErrorSuggester;
 
 import java.util.HashSet;
 import java.util.List;
@@ -25,6 +26,10 @@ public class SemanticAnalyzer {
     }
 
     public void validate(Statement statement) {
+        validate(statement, false);
+    }
+
+    private void validate(Statement statement, boolean insidePreview) {
         switch (statement) {
             case Statement.CreateDatabase cd -> {
                 if (catalog.findDatabase(cd.name()).isPresent()) {
@@ -33,6 +38,7 @@ public class SemanticAnalyzer {
             }
             case Statement.DropDatabase dd -> requireDb(dd.name());
             case Statement.UseDatabase ud -> requireDb(ud.name());
+            case Statement.CloseDatabase ignored -> { }
             case Statement.CreateTable ct -> validateCreateTable(ct);
             case Statement.DropTable dt -> requireTableInCurrentDb(dt.tableName());
             case Statement.DescribeTable d -> requireTableInCurrentDb(d.tableName());
@@ -44,10 +50,10 @@ public class SemanticAnalyzer {
             case Statement.Insert ins -> validateInsert(ins);
             case Statement.Select sel -> validateSelect(sel);
             case Statement.Update upd -> validateUpdate(upd);
-            case Statement.Delete del -> requireTableInCurrentDb(del.tableName());
-            case Statement.Preview p -> validate(p.target());
-            case Statement.Explain e -> validate(e.target());
-            case Statement.Profile p -> validate(p.target());
+            case Statement.Delete del -> validateDelete(del, insidePreview);
+            case Statement.Preview p -> validate(p.target(), true);
+            case Statement.Explain e -> validate(e.target(), false);
+            case Statement.Profile p -> validate(p.target(), false);
             case Statement.ShowDatabases ignored -> { }
             case Statement.ShowTables ignored -> { }
             case Statement.ShowTableStatus ignored -> { }
@@ -56,6 +62,19 @@ public class SemanticAnalyzer {
             case Statement.Rollback ignored -> { }
             case Statement.ShowHistory ignored -> { }
             case Statement.Undo ignored -> { }
+        }
+    }
+
+    private void validateDelete(Statement.Delete del, boolean insidePreview) {
+        TableMetadata table = requireTableInCurrentDb(del.tableName());
+        if (!insidePreview && del.where() == null) {
+            throw new SemanticException(
+                    "Missing WHERE condition.\n"
+                            + "You wrote: REMOVE FROM " + table.getName() + ";\n"
+                            + "This would remove every record in '" + table.getName() + "'.\n"
+                            + "Use 'PREVIEW REMOVE FROM " + table.getName() + ";' to inspect affected records first,\n"
+                            + "or add a WHERE condition (e.g. WHERE id = 1, or WHERE 1 = 1 to remove all rows)."
+            );
         }
     }
 
@@ -151,11 +170,10 @@ public class SemanticAnalyzer {
     private void validateSelect(Statement.Select sel) {
         if (sel.tableName() != null) {
             DatabaseMetadata db = requireCurrentDb();
-            db.findTable(sel.tableName())
-                    .orElseThrow(() -> new SemanticException("Table '" + sel.tableName() + "' does not exist in database '" + db.getName() + "'"));
+            requireTableInCurrentDb(sel.tableName());
             for (Statement.JoinClause join : sel.joins()) {
                 db.findTable(join.tableName())
-                        .orElseThrow(() -> new SemanticException("Joined table '" + join.tableName() + "' does not exist in database '" + db.getName() + "'"));
+                        .orElseThrow(() -> new SemanticException(buildMissingTableMessage(db, join.tableName())));
             }
         }
         if (sel.having() != null && sel.groupBy().isEmpty() && !containsAggregate(sel)) {
@@ -208,13 +226,29 @@ public class SemanticAnalyzer {
 
     private DatabaseMetadata requireDb(String name) {
         return catalog.findDatabase(name)
-                .orElseThrow(() -> new SemanticException("Database '" + name + "' does not exist"));
+                .orElseThrow(() -> new SemanticException(buildMissingDatabaseMessage(name)));
+    }
+
+    private String buildMissingDatabaseMessage(String name) {
+        List<String> available = catalog.getDatabases().stream().map(DatabaseMetadata::getName).toList();
+        StringBuilder msg = new StringBuilder("Database '" + name + "' does not exist.");
+        ErrorSuggester.suggestClosest(name, available, 2)
+                .ifPresent(s -> msg.append("\nDid you mean '").append(s).append("'?"));
+        if (!available.isEmpty()) {
+            msg.append("\nAvailable databases:");
+            for (String db : available) {
+                msg.append("\n- ").append(db);
+            }
+        } else {
+            msg.append("\nNo databases exist yet. Create one with: MAKE DATABASE ").append(name).append(";");
+        }
+        return msg.toString();
     }
 
     private DatabaseMetadata requireCurrentDb() {
         String name = catalog.getCurrentDatabaseName();
         if (name == null) {
-            throw new SemanticException("No database selected. Run 'USE <database>;' first.");
+            throw new SemanticException("No database is open. Run 'OPEN DATABASE <name>;' (or 'USE <name>;') first.");
         }
         return requireDb(name);
     }
@@ -222,6 +256,22 @@ public class SemanticAnalyzer {
     private TableMetadata requireTableInCurrentDb(String tableName) {
         DatabaseMetadata db = requireCurrentDb();
         return db.findTable(tableName)
-                .orElseThrow(() -> new SemanticException("Table '" + tableName + "' does not exist in database '" + db.getName() + "'"));
+                .orElseThrow(() -> new SemanticException(buildMissingTableMessage(db, tableName)));
+    }
+
+    private String buildMissingTableMessage(DatabaseMetadata db, String tableName) {
+        List<String> available = db.getTables().stream().map(TableMetadata::getName).toList();
+        StringBuilder msg = new StringBuilder("Table '" + tableName + "' does not exist in database '" + db.getName() + "'.");
+        ErrorSuggester.suggestClosest(tableName, available, 2)
+                .ifPresent(s -> msg.append("\nDid you mean '").append(s).append("'?"));
+        if (!available.isEmpty()) {
+            msg.append("\nAvailable tables:");
+            for (String t : available) {
+                msg.append("\n- ").append(t);
+            }
+        } else {
+            msg.append("\nNo tables exist yet in '").append(db.getName()).append("'. Create one with: MAKE TABLE ").append(tableName).append(" (...);");
+        }
+        return msg.toString();
     }
 }

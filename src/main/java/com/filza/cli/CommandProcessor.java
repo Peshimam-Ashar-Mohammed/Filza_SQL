@@ -29,7 +29,8 @@ import static com.filza.cli.ConsoleColors.WHITE;
 public class CommandProcessor {
 
     private static final Set<String> BUILT_IN_COMMANDS = Set.of(
-            "HELP", "SYNTAX", "SYNTAXES", "VERSION", "STATUS", "ABOUT", "CLEAR", "BANNER", "TIME", "SYSINFO", "EXIT", "QUIT"
+            "HELP", "GUIDE", "EXAMPLES", "SYNTAX", "SYNTAXES",
+            "VERSION", "STATUS", "ABOUT", "CLEAR", "BANNER", "TIME", "SYSINFO", "EXIT", "QUIT"
     );
 
     private final DatabaseEngine engine;
@@ -46,7 +47,9 @@ public class CommandProcessor {
         if (BUILT_IN_COMMANDS.contains(normalized)) {
             return true;
         }
-        return normalized.startsWith("SYNTAX ") || normalized.startsWith("SYNTAXES ");
+        return normalized.startsWith("HELP ")
+                || normalized.startsWith("SYNTAX ")
+                || normalized.startsWith("SYNTAXES ");
     }
 
     public boolean process(String input) {
@@ -59,6 +62,10 @@ public class CommandProcessor {
         }
 
         String command = stripTrailingSemicolon(trimmed).toUpperCase(Locale.ROOT);
+        if (command.startsWith("HELP ")) {
+            showTopicHelp(command.substring("HELP ".length()).trim());
+            return true;
+        }
         if (command.equals("SYNTAX") || command.equals("SYNTAXES")) {
             showSyntaxes(null);
             return true;
@@ -74,6 +81,8 @@ public class CommandProcessor {
 
         switch (command) {
             case "HELP" -> showHelp();
+            case "GUIDE" -> showGuide();
+            case "EXAMPLES" -> showExamples();
             case "VERSION" -> showVersion();
             case "STATUS" -> showStatus();
             case "ABOUT" -> showAbout();
@@ -121,25 +130,124 @@ public class CommandProcessor {
 
     private void showHelp() {
         System.out.println();
-        System.out.println(PURPLE + BOLD + "========== SHELL COMMANDS ==========" + RESET);
-        System.out.println(LAVENDER + "HELP       " + WHITE + "Show available commands");
-        System.out.println(LAVENDER + "SYNTAXES   " + WHITE + "Show detailed FSQL syntax guide (optional: SYNTAXES <topic>)");
-        System.out.println(LAVENDER + "VERSION    " + WHITE + "Show version information");
-        System.out.println(LAVENDER + "STATUS     " + WHITE + "Show engine & subsystem status");
-        System.out.println(LAVENDER + "ABOUT      " + WHITE + "About FilzaDB");
-        System.out.println(LAVENDER + "CLEAR      " + WHITE + "Clear terminal");
-        System.out.println(LAVENDER + "BANNER     " + WHITE + "Display system banner");
-        System.out.println(LAVENDER + "TIME       " + WHITE + "Show current system time");
-        System.out.println(LAVENDER + "SYSINFO    " + WHITE + "Show system information");
-        System.out.println(LAVENDER + "EXIT       " + WHITE + "Shutdown FilzaDB");
+        System.out.println(PURPLE + BOLD + "================= FILZADB HELP =================" + RESET);
         System.out.println();
-        System.out.println(PURPLE + BOLD + "========== FSQL STATEMENTS ==========" + RESET);
-        System.out.println(LAVENDER + "DDL        " + WHITE + "CREATE/DROP DATABASE, USE, CREATE/DROP TABLE, CREATE/DROP INDEX");
-        System.out.println(LAVENDER + "DML        " + WHITE + "INSERT, SELECT (JOIN, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT), UPDATE, DELETE");
-        System.out.println(LAVENDER + "INSPECT    " + WHITE + "SHOW DATABASES, SHOW TABLES, SHOW TABLE STATUS, DESCRIBE, COUNT ROWS IN");
-        System.out.println(LAVENDER + "SAFETY     " + WHITE + "BEGIN, COMMIT, ROLLBACK, PREVIEW DELETE/UPDATE, SHOW HISTORY, UNDO LAST");
-        System.out.println(LAVENDER + "DIAGNOSTIC " + WHITE + "EXPLAIN, PROFILE, ANALYZE TABLE, SHOW INDEXES FROM");
-        System.out.println(PURPLE + "=====================================" + RESET);
+        System.out.println(LAVENDER + BOLD + "[ BEGINNER COMMANDS ]" + RESET);
+        System.out.println(LAVENDER + "  GUIDE            " + WHITE + "Step-by-step walkthrough (music library example)");
+        System.out.println(LAVENDER + "  EXAMPLES         " + WHITE + "Practical native FSQL & SQL-compatible examples");
+        System.out.println(LAVENDER + "  SYNTAXES         " + WHITE + "Full syntax reference (or SYNTAXES <topic>)");
+        System.out.println(LAVENDER + "  HELP <topic>     " + WHITE + "DATABASE, TABLE, FIND, SAFETY, TRANSACTIONS, INDEXES");
+        System.out.println();
+        System.out.println(LAVENDER + BOLD + "[ DATABASE COMMANDS ]" + RESET);
+        System.out.println(LAVENDER + "  MAKE DATABASE    " + WHITE + "Create a database (SQL: CREATE DATABASE)");
+        System.out.println(LAVENDER + "  OPEN DATABASE    " + WHITE + "Switch active database (SQL: USE)");
+        System.out.println(LAVENDER + "  CLOSE DATABASE   " + WHITE + "Deselect the current database");
+        System.out.println(LAVENDER + "  SHOW DATABASES   " + WHITE + "List all databases");
+        System.out.println(LAVENDER + "  REMOVE DATABASE  " + WHITE + "Delete a database (SQL: DROP DATABASE)");
+        System.out.println(LAVENDER + "  MAKE TABLE       " + WHITE + "Create a table (SQL: CREATE TABLE)");
+        System.out.println(LAVENDER + "  INSPECT <table>  " + WHITE + "Show table schema (SQL: DESCRIBE)");
+        System.out.println(LAVENDER + "  SHOW TABLES      " + WHITE + "List tables in the open database");
+        System.out.println(LAVENDER + "  REMOVE TABLE     " + WHITE + "Delete a table (SQL: DROP TABLE)");
+        System.out.println();
+        System.out.println(LAVENDER + BOLD + "[ DATA COMMANDS ]" + RESET);
+        System.out.println(LAVENDER + "  ADD TO           " + WHITE + "Insert one or more records (SQL: INSERT INTO)");
+        System.out.println(LAVENDER + "  FIND ... IN      " + WHITE + "Retrieve records (SQL: SELECT ... FROM)");
+        System.out.println(LAVENDER + "  COUNT <table>    " + WHITE + "Count records (also: COUNT ROWS IN <table>)");
+        System.out.println(LAVENDER + "  CHANGE ... SET   " + WHITE + "Update records (SQL: UPDATE ... SET)");
+        System.out.println(LAVENDER + "  REMOVE FROM      " + WHITE + "Delete records with WHERE (SQL: DELETE FROM)");
+        System.out.println();
+        System.out.println(LAVENDER + BOLD + "[ SAFETY COMMANDS ]" + RESET);
+        System.out.println(LAVENDER + "  PREVIEW          " + WHITE + "Inspect REMOVE / CHANGE impact before executing");
+        System.out.println(LAVENDER + "  SHOW HISTORY     " + WHITE + "List recorded data mutations");
+        System.out.println(LAVENDER + "  UNDO LAST        " + WHITE + "Reverse the most recent mutation (or UNDO <id>)");
+        System.out.println(LAVENDER + "  BEGIN / COMMIT / ROLLBACK  " + WHITE + "Manage explicit WAL transactions");
+        System.out.println();
+        System.out.println(LAVENDER + BOLD + "[ ADVANCED QUERIES ]" + RESET);
+        System.out.println(WHITE + "  WHERE, DISTINCT, SORT BY / ORDER BY, LIMIT, OFFSET,");
+        System.out.println(WHITE + "  INNER/LEFT/RIGHT JOIN, GROUP BY, HAVING,");
+        System.out.println(WHITE + "  COUNT/SUM/AVG/MIN/MAX, LIKE, BETWEEN, IN, IS [NOT] NULL");
+        System.out.println();
+        System.out.println(LAVENDER + BOLD + "[ PERFORMANCE & DIAGNOSTICS ]" + RESET);
+        System.out.println(LAVENDER + "  EXPLAIN          " + WHITE + "Show query execution plan (SeqScan / IndexScan)");
+        System.out.println(LAVENDER + "  PROFILE          " + WHITE + "Measure execution time, rows scanned & pages read");
+        System.out.println(LAVENDER + "  ANALYZE <table>  " + WHITE + "Update table & column cardinality statistics");
+        System.out.println(LAVENDER + "  SHOW INDEXES     " + WHITE + "Inspect B+ tree indexes on a table");
+        System.out.println(LAVENDER + "  SHOW TABLE STATUS " + WHITE + "View rows, pages, indexes & last analyzed time");
+        System.out.println();
+        System.out.println(LAVENDER + BOLD + "[ SHELL UTILITIES ]" + RESET);
+        System.out.println(DIM + "  VERSION | STATUS | ABOUT | SYSINFO | TIME | CLEAR | BANNER | EXIT" + RESET);
+        System.out.println(PURPLE + BOLD + "================================================" + RESET);
+        System.out.println();
+    }
+
+    private void showTopicHelp(String topic) {
+        switch (topic) {
+            case "DATABASE", "DATABASES", "DB" -> showSyntaxes("DB");
+            case "TABLE", "TABLES" -> showSyntaxes("TABLE");
+            case "FIND", "SELECT", "QUERY" -> showSyntaxes("SELECT");
+            case "SAFETY", "UNDO", "HISTORY", "PREVIEW" -> showSyntaxes("SAFETY");
+            case "TRANSACTIONS", "TRANSACTION", "TX" -> showSyntaxes("TX");
+            case "INDEXES", "INDEX" -> showSyntaxes("INDEX");
+            case "DIAGNOSTICS", "DIAG" -> showSyntaxes("DIAG");
+            case "INSERT", "ADD" -> showSyntaxes("INSERT");
+            case "UPDATE", "CHANGE" -> showSyntaxes("UPDATE");
+            case "DELETE", "REMOVE" -> showSyntaxes("DELETE");
+            default -> {
+                System.out.println();
+                System.out.println(RED + "Unknown help topic: " + topic + RESET);
+                System.out.println(DIM + "Available topics: DATABASE, TABLE, FIND, SAFETY, TRANSACTIONS, INDEXES, DIAGNOSTICS" + RESET);
+                System.out.println();
+            }
+        }
+    }
+
+    private void showGuide() {
+        System.out.println();
+        System.out.println(PURPLE + BOLD + "========== FILZADB BEGINNER GUIDE ==========" + RESET);
+        System.out.println(DIM + "Follow these steps in order to build your first database:" + RESET);
+        System.out.println();
+        System.out.println(LAVENDER + "1. Create a database:" + RESET);
+        System.out.println("   MAKE DATABASE music;");
+        System.out.println(LAVENDER + "2. Open it (notice the prompt changes to music>):" + RESET);
+        System.out.println("   OPEN DATABASE music;");
+        System.out.println(LAVENDER + "3. Create a table:" + RESET);
+        System.out.println("   MAKE TABLE tracks (id INT PRIMARY KEY, title TEXT, artist TEXT, duration INT);");
+        System.out.println(LAVENDER + "4. Add records:" + RESET);
+        System.out.println("   ADD TO tracks VALUES (1, 'Lose Yourself', 'Eminem', 326), (2, 'Stan', 'Eminem', 404);");
+        System.out.println(LAVENDER + "5. Find records:" + RESET);
+        System.out.println("   FIND ALL IN tracks;");
+        System.out.println("   FIND title, duration IN tracks WHERE duration > 350;");
+        System.out.println(LAVENDER + "6. Preview and remove safely:" + RESET);
+        System.out.println("   PREVIEW REMOVE FROM tracks WHERE id = 2;");
+        System.out.println("   REMOVE FROM tracks WHERE id = 2;");
+        System.out.println("   UNDO LAST;");
+        System.out.println(LAVENDER + "7. Exit cleanly (your data is saved automatically):" + RESET);
+        System.out.println("   EXIT");
+        System.out.println(PURPLE + BOLD + "============================================" + RESET);
+        System.out.println();
+    }
+
+    private void showExamples() {
+        System.out.println();
+        System.out.println(PURPLE + BOLD + "========== FSQL EXAMPLES (NATIVE vs SQL) ==========" + RESET);
+        System.out.println(LAVENDER + "Native FSQL (primary)                    " + DIM + "SQL-compatible alias" + RESET);
+        System.out.println(WHITE + "MAKE DATABASE music;                     " + DIM + "CREATE DATABASE music;" + RESET);
+        System.out.println(WHITE + "OPEN DATABASE music;                     " + DIM + "USE music;" + RESET);
+        System.out.println(WHITE + "CLOSE DATABASE;                          " + DIM + "(no SQL equivalent)" + RESET);
+        System.out.println(WHITE + "MAKE TABLE tracks (...);                 " + DIM + "CREATE TABLE tracks (...);" + RESET);
+        System.out.println(WHITE + "INSPECT tracks;                          " + DIM + "DESCRIBE tracks;" + RESET);
+        System.out.println(WHITE + "REMOVE TABLE tracks;                     " + DIM + "DROP TABLE tracks;" + RESET);
+        System.out.println(WHITE + "ADD TO tracks VALUES (1, 'Stan', 404);   " + DIM + "INSERT INTO tracks VALUES (...);" + RESET);
+        System.out.println(WHITE + "FIND ALL IN tracks;                      " + DIM + "SELECT * FROM tracks;" + RESET);
+        System.out.println(WHITE + "FIND ALL IN tracks SORT BY title ASC;    " + DIM + "SELECT * FROM tracks ORDER BY title ASC;" + RESET);
+        System.out.println(WHITE + "FIND DISTINCT artist IN tracks;          " + DIM + "SELECT DISTINCT artist FROM tracks;" + RESET);
+        System.out.println(WHITE + "COUNT tracks;                            " + DIM + "COUNT ROWS IN tracks;" + RESET);
+        System.out.println(WHITE + "CHANGE tracks SET artist='X' WHERE id=1; " + DIM + "UPDATE tracks SET artist='X' WHERE id=1;" + RESET);
+        System.out.println(WHITE + "PREVIEW REMOVE FROM tracks WHERE id=1;   " + DIM + "PREVIEW DELETE FROM tracks WHERE id=1;" + RESET);
+        System.out.println(WHITE + "REMOVE FROM tracks WHERE id = 1;         " + DIM + "DELETE FROM tracks WHERE id = 1;" + RESET);
+        System.out.println(WHITE + "EXPLAIN FIND ALL IN tracks WHERE id = 1; " + DIM + "EXPLAIN SELECT * FROM tracks WHERE id = 1;" + RESET);
+        System.out.println(WHITE + "ANALYZE tracks;                          " + DIM + "ANALYZE TABLE tracks;" + RESET);
+        System.out.println(PURPLE + BOLD + "===================================================" + RESET);
         System.out.println();
     }
 
@@ -158,16 +266,18 @@ public class CommandProcessor {
             matched = true;
             printSyntaxSection("1. DATABASES",
                     """
-                    CREATE DATABASE <db_name>;
-                    USE <db_name>;
+                    MAKE DATABASE <db_name>;         (SQL: CREATE DATABASE <db_name>;)
+                    OPEN DATABASE <db_name>;         (SQL: USE <db_name>;)
+                    CLOSE DATABASE;                  -- Deselect current database
                     SHOW DATABASES;
-                    DROP DATABASE <db_name>;
+                    REMOVE DATABASE <db_name>;       (SQL: DROP DATABASE <db_name>;)
                     """,
                     """
-                    CREATE DATABASE filza;
-                    USE filza;
+                    MAKE DATABASE music;
+                    OPEN DATABASE music;
                     SHOW DATABASES;
-                    DROP DATABASE old_db;
+                    CLOSE DATABASE;
+                    REMOVE DATABASE old_db;
                     """);
         }
 
@@ -175,28 +285,25 @@ public class CommandProcessor {
             matched = true;
             printSyntaxSection("2. TABLES & CONSTRAINTS",
                     """
-                    CREATE TABLE <table_name> (
+                    MAKE TABLE <table_name> (        (SQL: CREATE TABLE ...)
                         <col> <type> [PRIMARY KEY] [UNIQUE] [NOT NULL] [NULL] [DEFAULT <literal>],
                         ...
                     );
-                    DESCRIBE <table_name>;
+                    INSPECT <table_name>;            (SQL: DESCRIBE <table_name>;)
                     SHOW TABLES;
                     SHOW TABLE STATUS;
-                    COUNT ROWS IN <table_name>;
-                    DROP TABLE <table_name>;
+                    COUNT <table_name>;              (also: COUNT ROWS IN <table_name>;)
+                    REMOVE TABLE <table_name>;       (SQL: DROP TABLE <table_name>;)
                     """,
                     """
-                    CREATE TABLE users (
+                    MAKE TABLE tracks (
                         id INT PRIMARY KEY,
-                        name TEXT NOT NULL,
-                        email TEXT UNIQUE,
-                        age INT DEFAULT 18,
-                        score DECIMAL,
-                        active BOOLEAN DEFAULT TRUE
+                        title TEXT NOT NULL,
+                        artist TEXT,
+                        duration INT DEFAULT 0
                     );
-                    DESCRIBE users;
-                    SHOW TABLE STATUS;
-                    COUNT ROWS IN users;
+                    INSPECT tracks;
+                    COUNT tracks;
                     """);
         }
 
@@ -235,29 +342,30 @@ public class CommandProcessor {
 
         if (matchesTopic(filter, "INSERT", "VALUES")) {
             matched = true;
-            printSyntaxSection("5. INSERT DATA",
+            printSyntaxSection("5. ADD / INSERT DATA",
                     """
-                    INSERT INTO <table_name> VALUES (<expr>, ...), (<expr>, ...);
-                    INSERT INTO <table_name> (<col1>, <col2>, ...) VALUES (<expr>, ...);
+                    ADD TO <table_name> VALUES (<expr>, ...), (<expr>, ...);
+                    ADD TO <table_name> (<col1>, <col2>, ...) VALUES (<expr>, ...);
+                    (SQL-compatible: INSERT INTO <table_name> ... VALUES ...;)
                     """,
                     """
-                    INSERT INTO users VALUES
-                        (1, 'Ashar', 'ashar@filza.dev', 19, 95.5, TRUE),
-                        (2, 'Alex', 'alex@filza.dev', 22, 88.0, TRUE);
-                    INSERT INTO users (id, name, email) VALUES (3, 'Liam', 'liam@filza.dev');
+                    ADD TO tracks VALUES
+                        (1, 'Lose Yourself', 'Eminem', 326),
+                        (2, 'Mockingbird', 'Eminem', 251);
+                    ADD TO tracks (id, title, artist) VALUES (3, 'Stan', 'Eminem');
                     """);
         }
 
         if (matchesTopic(filter, "SELECT", "QUERY", "WHERE", "GROUP", "ORDER", "LIMIT")) {
             matched = true;
-            printSyntaxSection("6. SELECT, FILTERING, AGGREGATES & SORTING",
+            printSyntaxSection("6. FIND / SELECT, FILTERING, AGGREGATES & SORTING",
                     """
-                    SELECT [DISTINCT] <* | t.* | expr [AS alias], ...>
-                    FROM <table_name> [alias]
+                    Native: FIND [DISTINCT] <ALL | expr [AS alias], ...> IN <table> [alias]
+                    SQL   : SELECT [DISTINCT] <* | expr [AS alias], ...> FROM <table> [alias]
                     [WHERE <condition>]
                     [GROUP BY <expr>, ...]
                     [HAVING <condition>]
-                    [ORDER BY <expr> [ASC | DESC], ...]
+                    [{SORT | ORDER} BY <expr> [ASC | DESC], ...]
                     [LIMIT <n>] [OFFSET <n>];
 
                     Operators : =  !=  <>  <  <=  >  >=  +  -  *  /  %  AND  OR  NOT
@@ -266,16 +374,10 @@ public class CommandProcessor {
                     Functions : UPPER(x) | LOWER(x) | LENGTH(x) | ABS(x)
                     """,
                     """
-                    SELECT DISTINCT name, UPPER(name) AS upper_name
-                    FROM users
-                    WHERE age BETWEEN 18 AND 25 AND name LIKE 'A%'
-                    ORDER BY age DESC
-                    LIMIT 10 OFFSET 0;
-
-                    SELECT age, COUNT(*) AS cnt, AVG(score) AS avg_score
-                    FROM users
-                    GROUP BY age
-                    HAVING COUNT(*) > 1;
+                    FIND ALL IN tracks;
+                    FIND title, artist IN tracks WHERE artist = 'Eminem' SORT BY title ASC LIMIT 10;
+                    FIND DISTINCT artist IN tracks;
+                    FIND artist, COUNT(*) AS total IN tracks GROUP BY artist HAVING COUNT(*) > 1;
                     """);
         }
 
@@ -301,28 +403,29 @@ public class CommandProcessor {
 
         if (matchesTopic(filter, "UPDATE", "SET")) {
             matched = true;
-            printSyntaxSection("8. UPDATE DATA",
+            printSyntaxSection("8. CHANGE / UPDATE DATA",
                     """
-                    UPDATE <table_name>
-                    SET <col1> = <expr1>, <col2> = <expr2>, ...
-                    [WHERE <condition>];
+                    CHANGE <table_name> SET <col1> = <expr1>, ... [WHERE <condition>];
+                    (SQL-compatible: UPDATE <table_name> SET ... [WHERE ...];)
                     """,
                     """
-                    UPDATE users SET age = 20 WHERE id = 1;
-                    UPDATE users SET age = age + 1, active = FALSE WHERE age < 18;
+                    CHANGE tracks SET artist = 'Marshall Mathers' WHERE id = 1;
+                    PREVIEW CHANGE tracks SET artist = 'Unknown' WHERE id = 1;
                     """);
         }
 
         if (matchesTopic(filter, "DELETE", "REMOVE")) {
             matched = true;
-            printSyntaxSection("9. DELETE DATA",
+            printSyntaxSection("9. REMOVE / DELETE DATA",
                     """
-                    DELETE FROM <table_name> [WHERE <condition>];
-                    (Tip: Run PREVIEW DELETE first to inspect affected rows safely!)
+                    REMOVE FROM <table_name> WHERE <condition>;
+                    (SQL-compatible: DELETE FROM <table_name> WHERE <condition>;)
+                    Note: Unguarded REMOVE FROM <table>; is blocked for safety.
+                          Use PREVIEW REMOVE FROM <table>; first, or WHERE 1 = 1.
                     """,
                     """
-                    PREVIEW DELETE FROM users WHERE age < 18;
-                    DELETE FROM users WHERE age < 18;
+                    PREVIEW REMOVE FROM tracks WHERE id = 1;
+                    REMOVE FROM tracks WHERE id = 1;
                     """);
         }
 
@@ -347,14 +450,14 @@ public class CommandProcessor {
             matched = true;
             printSyntaxSection("11. SAFETY, HISTORY & UNDO",
                     """
-                    PREVIEW DELETE FROM <table_name> [WHERE <condition>];
-                    PREVIEW UPDATE <table_name> SET <col> = <expr> [WHERE <condition>];
+                    PREVIEW REMOVE FROM <table_name> [WHERE <condition>];
+                    PREVIEW CHANGE <table_name> SET <col> = <expr> [WHERE <condition>];
                     SHOW HISTORY;
                     UNDO LAST;
                     UNDO <operation_id>;
                     """,
                     """
-                    PREVIEW DELETE FROM users WHERE age < 18;
+                    PREVIEW REMOVE FROM tracks WHERE id = 3;
                     SHOW HISTORY;
                     UNDO LAST;
                     UNDO 4;

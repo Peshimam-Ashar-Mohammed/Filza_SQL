@@ -79,6 +79,7 @@ public class QueryExecutor {
             case Statement.CreateDatabase cd -> executeCreateDatabase(cd, startNanos);
             case Statement.DropDatabase dd -> executeDropDatabase(dd, startNanos);
             case Statement.UseDatabase ud -> executeUseDatabase(ud, startNanos);
+            case Statement.CloseDatabase ignored -> executeCloseDatabase(startNanos);
             case Statement.ShowDatabases ignored -> executeShowDatabases(startNanos);
             case Statement.ShowTables ignored -> executeShowTables(startNanos);
             case Statement.ShowTableStatus ignored -> executeShowTableStatus(startNanos);
@@ -123,7 +124,18 @@ public class QueryExecutor {
 
     private QueryResult executeUseDatabase(Statement.UseDatabase ud, long start) {
         catalog.useDatabase(ud.name());
-        return QueryResult.messageOnly("Switched to database '" + catalog.getCurrentDatabaseName() + "'.", elapsed(start));
+        return QueryResult.messageOnly("Opened database '" + catalog.getCurrentDatabaseName() + "'.", elapsed(start));
+    }
+
+    private QueryResult executeCloseDatabase(long start) {
+        if (transactionManager.hasActiveTransaction()) {
+            throw new ExecutionException("Cannot close database while a transaction is active. COMMIT or ROLLBACK first.");
+        }
+        String closed = catalog.closeDatabase();
+        if (closed == null) {
+            return QueryResult.messageOnly("No database is currently open.", elapsed(start));
+        }
+        return QueryResult.messageOnly("Closed database '" + closed + "'.", elapsed(start));
     }
 
     private QueryResult executeCreateTable(Statement.CreateTable ct, long start) {

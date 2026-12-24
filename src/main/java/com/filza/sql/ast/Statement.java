@@ -10,6 +10,7 @@ public sealed interface Statement permits
         Statement.CreateDatabase,
         Statement.DropDatabase,
         Statement.UseDatabase,
+        Statement.CloseDatabase,
         Statement.ShowDatabases,
         Statement.ShowTables,
         Statement.ShowTableStatus,
@@ -76,6 +77,9 @@ public sealed interface Statement permits
     }
 
     record UseDatabase(String name) implements Statement {
+    }
+
+    record CloseDatabase() implements Statement {
     }
 
     record ShowDatabases() implements Statement {

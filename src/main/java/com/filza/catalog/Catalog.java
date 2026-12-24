@@ -292,13 +292,20 @@ public class Catalog {
         save();
     }
 
+    public String closeDatabase() {
+        String previous = this.currentDatabase;
+        this.currentDatabase = null;
+        save();
+        return previous;
+    }
+
     public String getCurrentDatabaseName() {
         return currentDatabase;
     }
 
     public DatabaseMetadata requireCurrentDatabase() {
         if (currentDatabase == null) {
-            throw new CatalogException("No database selected. Use 'USE <database>;' first.");
+            throw new CatalogException("No database selected. Use 'OPEN DATABASE <name>;' (or 'USE <name>;') first.");
         }
         return requireDatabase(currentDatabase);
     }

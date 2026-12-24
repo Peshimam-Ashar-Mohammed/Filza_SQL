@@ -7,6 +7,9 @@ All notable changes to FilzaDB are documented in this file.
 Complete initial functional release of FilzaDB built from scratch in Java 21.
 
 ### Added
+- **Native FSQL Language Redesign:** Added human-readable native syntax (`MAKE`, `OPEN`, `CLOSE DATABASE`, `REMOVE`, `ADD TO`, `FIND ... IN`, `SORT BY`, `CHANGE ... SET`, `INSPECT`, `COUNT <table>`) compiling into the exact same AST and execution pipeline as SQL-compatible syntax.
+- **Smart Errors & Safety Guards:** Added `ErrorSuggester` (Levenshtein "Did you mean?" suggestions), available database/table lists on missing-object errors, disambiguation hints for `REMOVE`, and safety blocking of unguarded `REMOVE FROM <table>;` / `DELETE FROM <table>;` without `WHERE`.
+- **Beginner CLI Experience:** Dynamic prompt (`filza>`, `music>`, `music [TX]>`), `GUIDE`, `EXAMPLES`, categorized `HELP`, topic-specific `HELP <topic>`, native-first `SYNTAXES`, and `QUICKSTART.md`.
 - **CLI `SYNTAXES` Command:** Added `SYNTAXES` (alias `SYNTAX`) with optional topic filtering (`DB`, `TABLE`, `TYPES`, `INDEX`, `INSERT`, `SELECT`, `JOIN`, `UPDATE`, `DELETE`, `TX`, `SAFETY`, `DIAG`, `TIPS`) showing full FSQL syntax and examples directly inside the shell.
 - **Phase 1 — Stabilization:** `.gitignore`, `data/.gitkeep`, Maven JAR manifest config, Windows scripts (`build.bat`, `run.bat`, `test.bat`, `dev.bat`, `scripts/git-push.bat`), GitHub Actions CI, and baseline docs.
 - **Phase 2 — FSQL Lexer:** Complete `TokenType`, immutable `Token` (offset, line, column), `Lexer` (case-insensitive keywords, comments, `''` escaping, decimals), `LexerException`, and unit tests.

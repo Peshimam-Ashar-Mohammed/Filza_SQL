@@ -18,12 +18,13 @@
 - [x] Phase 11 — Query Planner, Optimizer (`SeqScan` / `IndexScan`), `EXPLAIN`, `PROFILE`, `ANALYZE TABLE`
 - [x] Phase 12 — Polished Interactive CLI (multi-line `;`, DB/`[TX]` prompt, ASCII table formatter)
 - [x] Phase 13 — Integration, Persistence, Corruption, Recovery & Large-Dataset Tests + Documentation
+- [x] Native FSQL Language Redesign (`MAKE`, `OPEN`, `CLOSE`, `REMOVE`, `ADD TO`, `FIND ... IN`, `SORT BY`, `CHANGE`, `INSPECT`, `COUNT`), smart error suggestions, `GUIDE`, `EXAMPLES`, topic `HELP`, `QUICKSTART.md`
 
 ## Known Limitations
 - Single-writer local engine (`READ COMMITTED` rollback/recovery; no MVCC or TCP server).
 - DDL statements are not row-undoable.
 - Joins use nested-loop execution.
-- `PREVIEW` supports `DELETE` and `UPDATE`.
+- `PREVIEW` supports `DELETE`/`REMOVE` and `UPDATE`/`CHANGE`.
 
 ## Latest Verification
 - `mvn clean package` running across 8 test classes (31 tests).
