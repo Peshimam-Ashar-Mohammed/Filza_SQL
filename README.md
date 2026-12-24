@@ -16,7 +16,7 @@ FilzaDB implements its own query language (**FSQL**), lexer, recursive-descent p
 - **Transactions & WAL Recovery:** `BEGIN [TRANSACTION]`, `COMMIT`, `ROLLBACK`, append-only `filza.wal` (`FLZW` + CRC32) with `FileChannel.force(true)` durability, startup REDO/UNDO crash recovery, and clean-shutdown checkpointing. (Isolation: single-writer local `READ COMMITTED`.)
 - **Safety, History & Undo:** `PREVIEW DELETE`/`UPDATE`, persistent `history.flog` (`FLZH` + CRC32), `SHOW HISTORY`, `UNDO LAST`, `UNDO <id>` with compensating WAL entries.
 - **Query Planner, Optimizer & Diagnostics:** `EXPLAIN` (displays `SeqScan` vs `IndexScan`), `PROFILE` (real measured `System.nanoTime()`, rows scanned, data pages read, index usage), `ANALYZE TABLE`.
-- **Interactive CLI:** Preserved purple/lavender ANSI theme, multi-line `;`-buffered input, active DB & `[TX]` prompt indicator, ASCII box table formatter, built-in commands (`HELP`, `VERSION`, `STATUS`, `ABOUT`, `SYSINFO`, `CLEAR`, `BANNER`, `TIME`, `EXIT`).
+- **Interactive CLI:** Preserved purple/lavender ANSI theme, multi-line `;`-buffered input, active DB & `[TX]` prompt indicator, ASCII box table formatter, built-in commands (`HELP`, `SYNTAXES [topic]`, `VERSION`, `STATUS`, `ABOUT`, `SYSINFO`, `CLEAR`, `BANNER`, `TIME`, `EXIT`).
 
 ---
 

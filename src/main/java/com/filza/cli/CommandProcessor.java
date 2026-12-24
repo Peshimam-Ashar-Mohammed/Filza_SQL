@@ -29,7 +29,7 @@ import static com.filza.cli.ConsoleColors.WHITE;
 public class CommandProcessor {
 
     private static final Set<String> BUILT_IN_COMMANDS = Set.of(
-            "HELP", "VERSION", "STATUS", "ABOUT", "CLEAR", "BANNER", "TIME", "SYSINFO", "EXIT", "QUIT"
+            "HELP", "SYNTAX", "SYNTAXES", "VERSION", "STATUS", "ABOUT", "CLEAR", "BANNER", "TIME", "SYSINFO", "EXIT", "QUIT"
     );
 
     private final DatabaseEngine engine;
@@ -43,7 +43,10 @@ public class CommandProcessor {
             return false;
         }
         String normalized = stripTrailingSemicolon(input.trim()).toUpperCase(Locale.ROOT);
-        return BUILT_IN_COMMANDS.contains(normalized);
+        if (BUILT_IN_COMMANDS.contains(normalized)) {
+            return true;
+        }
+        return normalized.startsWith("SYNTAX ") || normalized.startsWith("SYNTAXES ");
     }
 
     public boolean process(String input) {
@@ -56,6 +59,19 @@ public class CommandProcessor {
         }
 
         String command = stripTrailingSemicolon(trimmed).toUpperCase(Locale.ROOT);
+        if (command.equals("SYNTAX") || command.equals("SYNTAXES")) {
+            showSyntaxes(null);
+            return true;
+        }
+        if (command.startsWith("SYNTAX ")) {
+            showSyntaxes(command.substring("SYNTAX ".length()).trim());
+            return true;
+        }
+        if (command.startsWith("SYNTAXES ")) {
+            showSyntaxes(command.substring("SYNTAXES ".length()).trim());
+            return true;
+        }
+
         switch (command) {
             case "HELP" -> showHelp();
             case "VERSION" -> showVersion();
@@ -107,6 +123,7 @@ public class CommandProcessor {
         System.out.println();
         System.out.println(PURPLE + BOLD + "========== SHELL COMMANDS ==========" + RESET);
         System.out.println(LAVENDER + "HELP       " + WHITE + "Show available commands");
+        System.out.println(LAVENDER + "SYNTAXES   " + WHITE + "Show detailed FSQL syntax guide (optional: SYNTAXES <topic>)");
         System.out.println(LAVENDER + "VERSION    " + WHITE + "Show version information");
         System.out.println(LAVENDER + "STATUS     " + WHITE + "Show engine & subsystem status");
         System.out.println(LAVENDER + "ABOUT      " + WHITE + "About FilzaDB");
@@ -124,6 +141,293 @@ public class CommandProcessor {
         System.out.println(LAVENDER + "DIAGNOSTIC " + WHITE + "EXPLAIN, PROFILE, ANALYZE TABLE, SHOW INDEXES FROM");
         System.out.println(PURPLE + "=====================================" + RESET);
         System.out.println();
+    }
+
+    private void showSyntaxes(String topic) {
+        String filter = (topic == null || topic.isBlank() || topic.equals("ALL")) ? null : topic.toUpperCase(Locale.ROOT);
+        System.out.println();
+        System.out.println(PURPLE + BOLD + "================ FSQL SYNTAX REFERENCE ================" + RESET);
+        if (filter == null) {
+            System.out.println(DIM + "Tip: Filter by topic with SYNTAXES <topic>" + RESET);
+            System.out.println(DIM + "Topics: DB, TABLE, TYPES, INDEX, INSERT, SELECT, JOIN, UPDATE, DELETE, TX, SAFETY, DIAG, TIPS" + RESET);
+        }
+
+        boolean matched = false;
+
+        if (matchesTopic(filter, "DB", "DATABASE", "DATABASES", "CREATE")) {
+            matched = true;
+            printSyntaxSection("1. DATABASES",
+                    """
+                    CREATE DATABASE <db_name>;
+                    USE <db_name>;
+                    SHOW DATABASES;
+                    DROP DATABASE <db_name>;
+                    """,
+                    """
+                    CREATE DATABASE filza;
+                    USE filza;
+                    SHOW DATABASES;
+                    DROP DATABASE old_db;
+                    """);
+        }
+
+        if (matchesTopic(filter, "TABLE", "TABLES", "CREATE", "DESCRIBE")) {
+            matched = true;
+            printSyntaxSection("2. TABLES & CONSTRAINTS",
+                    """
+                    CREATE TABLE <table_name> (
+                        <col> <type> [PRIMARY KEY] [UNIQUE] [NOT NULL] [NULL] [DEFAULT <literal>],
+                        ...
+                    );
+                    DESCRIBE <table_name>;
+                    SHOW TABLES;
+                    SHOW TABLE STATUS;
+                    COUNT ROWS IN <table_name>;
+                    DROP TABLE <table_name>;
+                    """,
+                    """
+                    CREATE TABLE users (
+                        id INT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        email TEXT UNIQUE,
+                        age INT DEFAULT 18,
+                        score DECIMAL,
+                        active BOOLEAN DEFAULT TRUE
+                    );
+                    DESCRIBE users;
+                    SHOW TABLE STATUS;
+                    COUNT ROWS IN users;
+                    """);
+        }
+
+        if (matchesTopic(filter, "TYPES", "TYPE", "DATATYPES")) {
+            matched = true;
+            printSyntaxSection("3. DATA TYPES",
+                    """
+                    INT      (alias: INTEGER)       -- 32-bit signed integer
+                    BIGINT   (alias: LONG)          -- 64-bit signed integer
+                    DECIMAL  (aliases: FLOAT, DOUBLE) -- 64-bit floating-point number
+                    TEXT     (aliases: VARCHAR, STRING) -- UTF-8 string literal '...'
+                    BOOLEAN  (alias: BOOL)          -- TRUE or FALSE
+                    NULL                            -- Missing / empty value
+                    """,
+                    """
+                    (42, 9999999999, 98.75, 'O''Brien', TRUE, NULL)
+                    """);
+        }
+
+        if (matchesTopic(filter, "INDEX", "INDEXES", "CREATE")) {
+            matched = true;
+            printSyntaxSection("4. B+ TREE INDEXES",
+                    """
+                    CREATE [UNIQUE] INDEX <index_name> ON <table_name> (<column_name>);
+                    SHOW INDEXES FROM <table_name>;
+                    DROP INDEX <index_name> [ON <table_name>];
+                    (Note: PRIMARY KEY and UNIQUE columns are auto-indexed.)
+                    """,
+                    """
+                    CREATE INDEX idx_age ON users (age);
+                    CREATE UNIQUE INDEX idx_email ON users (email);
+                    SHOW INDEXES FROM users;
+                    DROP INDEX idx_age ON users;
+                    """);
+        }
+
+        if (matchesTopic(filter, "INSERT", "VALUES")) {
+            matched = true;
+            printSyntaxSection("5. INSERT DATA",
+                    """
+                    INSERT INTO <table_name> VALUES (<expr>, ...), (<expr>, ...);
+                    INSERT INTO <table_name> (<col1>, <col2>, ...) VALUES (<expr>, ...);
+                    """,
+                    """
+                    INSERT INTO users VALUES
+                        (1, 'Ashar', 'ashar@filza.dev', 19, 95.5, TRUE),
+                        (2, 'Alex', 'alex@filza.dev', 22, 88.0, TRUE);
+                    INSERT INTO users (id, name, email) VALUES (3, 'Liam', 'liam@filza.dev');
+                    """);
+        }
+
+        if (matchesTopic(filter, "SELECT", "QUERY", "WHERE", "GROUP", "ORDER", "LIMIT")) {
+            matched = true;
+            printSyntaxSection("6. SELECT, FILTERING, AGGREGATES & SORTING",
+                    """
+                    SELECT [DISTINCT] <* | t.* | expr [AS alias], ...>
+                    FROM <table_name> [alias]
+                    [WHERE <condition>]
+                    [GROUP BY <expr>, ...]
+                    [HAVING <condition>]
+                    [ORDER BY <expr> [ASC | DESC], ...]
+                    [LIMIT <n>] [OFFSET <n>];
+
+                    Operators : =  !=  <>  <  <=  >  >=  +  -  *  /  %  AND  OR  NOT
+                    Predicates: IS [NOT] NULL | [NOT] LIKE '%pat_' | [NOT] BETWEEN a AND b | [NOT] IN (v1, v2)
+                    Aggregates: COUNT(*) | COUNT(col) | SUM(col) | AVG(col) | MIN(col) | MAX(col)
+                    Functions : UPPER(x) | LOWER(x) | LENGTH(x) | ABS(x)
+                    """,
+                    """
+                    SELECT DISTINCT name, UPPER(name) AS upper_name
+                    FROM users
+                    WHERE age BETWEEN 18 AND 25 AND name LIKE 'A%'
+                    ORDER BY age DESC
+                    LIMIT 10 OFFSET 0;
+
+                    SELECT age, COUNT(*) AS cnt, AVG(score) AS avg_score
+                    FROM users
+                    GROUP BY age
+                    HAVING COUNT(*) > 1;
+                    """);
+        }
+
+        if (matchesTopic(filter, "JOIN", "JOINS", "SELECT")) {
+            matched = true;
+            printSyntaxSection("7. JOINS",
+                    """
+                    SELECT <columns>
+                    FROM <left_table> [alias]
+                    {INNER | LEFT | RIGHT} JOIN <right_table> [alias] ON <join_condition>
+                    [WHERE <condition>] [ORDER BY ...];
+                    """,
+                    """
+                    SELECT u.name, o.amount
+                    FROM users u
+                    INNER JOIN orders o ON u.id = o.user_id;
+
+                    SELECT u.name, o.order_id
+                    FROM users u
+                    LEFT JOIN orders o ON u.id = o.user_id;
+                    """);
+        }
+
+        if (matchesTopic(filter, "UPDATE", "SET")) {
+            matched = true;
+            printSyntaxSection("8. UPDATE DATA",
+                    """
+                    UPDATE <table_name>
+                    SET <col1> = <expr1>, <col2> = <expr2>, ...
+                    [WHERE <condition>];
+                    """,
+                    """
+                    UPDATE users SET age = 20 WHERE id = 1;
+                    UPDATE users SET age = age + 1, active = FALSE WHERE age < 18;
+                    """);
+        }
+
+        if (matchesTopic(filter, "DELETE", "REMOVE")) {
+            matched = true;
+            printSyntaxSection("9. DELETE DATA",
+                    """
+                    DELETE FROM <table_name> [WHERE <condition>];
+                    (Tip: Run PREVIEW DELETE first to inspect affected rows safely!)
+                    """,
+                    """
+                    PREVIEW DELETE FROM users WHERE age < 18;
+                    DELETE FROM users WHERE age < 18;
+                    """);
+        }
+
+        if (matchesTopic(filter, "TX", "TRANSACTION", "TRANSACTIONS", "BEGIN", "COMMIT", "ROLLBACK")) {
+            matched = true;
+            printSyntaxSection("10. TRANSACTIONS (WAL, READ COMMITTED)",
+                    """
+                    BEGIN [TRANSACTION];
+                    ... DML statements ...
+                    COMMIT;      -- Durably flush changes to disk
+                    ROLLBACK;    -- Revert all changes in the active transaction
+                    """,
+                    """
+                    BEGIN TRANSACTION;
+                    UPDATE users SET age = 99 WHERE id = 1;
+                    DELETE FROM users WHERE id = 2;
+                    ROLLBACK;
+                    """);
+        }
+
+        if (matchesTopic(filter, "SAFETY", "PREVIEW", "HISTORY", "UNDO")) {
+            matched = true;
+            printSyntaxSection("11. SAFETY, HISTORY & UNDO",
+                    """
+                    PREVIEW DELETE FROM <table_name> [WHERE <condition>];
+                    PREVIEW UPDATE <table_name> SET <col> = <expr> [WHERE <condition>];
+                    SHOW HISTORY;
+                    UNDO LAST;
+                    UNDO <operation_id>;
+                    """,
+                    """
+                    PREVIEW DELETE FROM users WHERE age < 18;
+                    SHOW HISTORY;
+                    UNDO LAST;
+                    UNDO 4;
+                    """);
+        }
+
+        if (matchesTopic(filter, "DIAG", "DIAGNOSTIC", "DIAGNOSTICS", "EXPLAIN", "PROFILE", "ANALYZE")) {
+            matched = true;
+            printSyntaxSection("12. DIAGNOSTICS & QUERY OPTIMIZER",
+                    """
+                    EXPLAIN SELECT ...;     -- Show SeqScan / IndexScan plan & cost estimates
+                    PROFILE SELECT ...;     -- Run query and report real ms, rows scanned & pages read
+                    ANALYZE TABLE <table>;  -- Recompute & persist row and distinct-value stats
+                    SHOW INDEXES FROM <table>;
+                    SHOW TABLE STATUS;
+                    """,
+                    """
+                    ANALYZE TABLE users;
+                    EXPLAIN SELECT * FROM users WHERE id = 1;
+                    PROFILE SELECT * FROM users WHERE age BETWEEN 18 AND 30;
+                    """);
+        }
+
+        if (matchesTopic(filter, "TIPS", "RULES", "COMMENTS", "SHELL")) {
+            matched = true;
+            printSyntaxSection("13. LEXICAL & SHELL TIPS",
+                    """
+                    * Keywords are case-insensitive (select = SELECT).
+                    * Identifiers & strings preserve original casing.
+                    * End FSQL statements with ';' (multi-line input supported).
+                    * Single quotes escape by doubling: 'O''Brien'.
+                    * Comments: -- single line   or   /* multi-line */.
+                    * Run multiple statements on one line separated by ';'.
+                    * Built-ins (HELP, SYNTAXES, STATUS, VERSION, SYSINFO, CLEAR, BANNER, TIME, EXIT)
+                      do not require a trailing ';'.
+                    """,
+                    """
+                    -- Create & inspect in one go
+                    CREATE DATABASE app; USE app; SHOW TABLES;
+                    """);
+        }
+
+        if (!matched) {
+            System.out.println(RED + "Unknown syntax topic: " + filter + RESET);
+            System.out.println(DIM + "Available topics: DB, TABLE, TYPES, INDEX, INSERT, SELECT, JOIN, UPDATE, DELETE, TX, SAFETY, DIAG, TIPS" + RESET);
+        }
+
+        System.out.println(PURPLE + BOLD + "=======================================================" + RESET);
+        System.out.println();
+    }
+
+    private boolean matchesTopic(String filter, String... aliases) {
+        if (filter == null) {
+            return true;
+        }
+        for (String alias : aliases) {
+            if (alias.equals(filter)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void printSyntaxSection(String title, String syntaxBlock, String examplesBlock) {
+        System.out.println();
+        System.out.println(PURPLE + BOLD + "[ " + title + " ]" + RESET);
+        for (String line : syntaxBlock.stripTrailing().split("\n")) {
+            System.out.println("  " + WHITE + line + RESET);
+        }
+        System.out.println(LAVENDER + "  Example:" + RESET);
+        for (String line : examplesBlock.stripTrailing().split("\n")) {
+            System.out.println("    " + DIM + line + RESET);
+        }
     }
 
     private void showVersion() {

@@ -7,6 +7,7 @@ All notable changes to FilzaDB are documented in this file.
 Complete initial functional release of FilzaDB built from scratch in Java 21.
 
 ### Added
+- **CLI `SYNTAXES` Command:** Added `SYNTAXES` (alias `SYNTAX`) with optional topic filtering (`DB`, `TABLE`, `TYPES`, `INDEX`, `INSERT`, `SELECT`, `JOIN`, `UPDATE`, `DELETE`, `TX`, `SAFETY`, `DIAG`, `TIPS`) showing full FSQL syntax and examples directly inside the shell.
 - **Phase 1 — Stabilization:** `.gitignore`, `data/.gitkeep`, Maven JAR manifest config, Windows scripts (`build.bat`, `run.bat`, `test.bat`, `dev.bat`, `scripts/git-push.bat`), GitHub Actions CI, and baseline docs.
 - **Phase 2 — FSQL Lexer:** Complete `TokenType`, immutable `Token` (offset, line, column), `Lexer` (case-insensitive keywords, comments, `''` escaping, decimals), `LexerException`, and unit tests.
 - **Phase 3 — Parser & AST:** Sealed Java 21 AST records (`Statement`, `Expression`), recursive-descent `Parser`, `ParseException`, and unit tests.

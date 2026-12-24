@@ -23,10 +23,15 @@ class CommandProcessorTest {
         try {
             CommandProcessor processor = new CommandProcessor(engine);
             assertTrue(processor.isBuiltInCommand("HELP"));
+            assertTrue(processor.isBuiltInCommand("SYNTAXES"));
+            assertTrue(processor.isBuiltInCommand("syntax select"));
             assertTrue(processor.isBuiltInCommand("status;"));
             assertFalse(processor.isBuiltInCommand("SELECT * FROM users;"));
 
             assertTrue(processor.process("HELP"));
+            assertTrue(processor.process("SYNTAXES"));
+            assertTrue(processor.process("SYNTAXES TABLE"));
+            assertTrue(processor.process("SYNTAX UNKNOWN_TOPIC"));
             assertTrue(processor.process("STATUS"));
             assertTrue(processor.process("VERSION"));
             assertTrue(processor.process("ABOUT"));
