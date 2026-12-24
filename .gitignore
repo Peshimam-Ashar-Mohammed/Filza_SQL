@@ -1,0 +1,59 @@
+# Maven build output
+target/
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+dependency-reduced-pom.xml
+buildNumber.properties
+.mvn/timing.properties
+.mvn/wrapper/maven-wrapper.jar
+
+# Runtime database files and local data
+data/*
+!data/.gitkeep
+*.fdb
+*.fidx
+*.wal
+*.db
+*.bak
+*.tmp
+
+# Logs
+logs/
+*.log
+hs_err_pid*
+replay_pid*
+
+# IDE and editor files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+*.swp
+*.swo
+*~
+
+# OS generated files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+._*
+
+# Secrets and local environment overrides
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.jks
+credentials.*
+secrets.*
