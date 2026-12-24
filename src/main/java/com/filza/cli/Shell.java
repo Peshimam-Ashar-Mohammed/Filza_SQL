@@ -42,10 +42,25 @@ public class Shell {
             try {
                 String line = reader.readLine();
                 if (line == null) {
+                    // EOF reached (Ctrl+Z then Enter on Windows, or Ctrl+D on Linux/macOS)
+                    System.out.println("\n" + LAVENDER + "Exiting FilzaDB shell (EOF)..." + RESET);
                     break;
                 }
 
                 String trimmed = line.trim();
+
+                // Always allow immediate EXIT/QUIT or CANCEL even while inside a multi-line buffer
+                if (buffer.length() > 0) {
+                    if (trimmed.equalsIgnoreCase("EXIT") || trimmed.equalsIgnoreCase("QUIT")) {
+                        System.out.println("\n" + LAVENDER + "Exiting FilzaDB shell..." + RESET);
+                        break;
+                    }
+                    if (trimmed.isEmpty() || trimmed.equalsIgnoreCase("CANCEL") || trimmed.equalsIgnoreCase("\\c")) {
+                        buffer.setLength(0);
+                        System.out.println(DIM + "Statement cancelled." + RESET);
+                        continue;
+                    }
+                }
 
                 // Allow immediate built-in commands when the statement buffer is empty
                 if (buffer.length() == 0 && processor.isBuiltInCommand(trimmed)) {
@@ -59,17 +74,11 @@ public class Shell {
                     continue;
                 }
 
-                // Immediately report unknown commands instead of trapping the user at '...>'
-                if (buffer.length() == 0 && !trimmed.endsWith(";") && !processor.startsFsqlStatement(trimmed)) {
+                // Only enter multi-line '...>' buffering when the statement actually looks incomplete
+                if (buffer.length() == 0 && !trimmed.endsWith(";") && !processor.shouldContinueMultiline(trimmed)) {
                     if (!processor.process(trimmed)) {
                         break;
                     }
-                    continue;
-                }
-
-                if (buffer.length() > 0 && trimmed.equalsIgnoreCase("CANCEL")) {
-                    buffer.setLength(0);
-                    System.out.println(DIM + "Statement buffer cleared." + RESET);
                     continue;
                 }
 
@@ -116,7 +125,7 @@ public class Shell {
         System.out.println(LAVENDER + "[ OK ] " + RESET + "Interactive shell started");
         System.out.println();
         System.out.println(WHITE + BOLD + "Welcome to FilzaDB v0.1.0" + RESET);
-        System.out.println(DIM + "Type GUIDE for a quick tour, HELP for commands, or EXAMPLES to explore." + RESET);
+        System.out.println(DIM + "Type GUIDE for a quick tour, HELP for commands, or EXIT / Ctrl+C / Ctrl+Z+Enter to quit." + RESET);
         System.out.println();
     }
 

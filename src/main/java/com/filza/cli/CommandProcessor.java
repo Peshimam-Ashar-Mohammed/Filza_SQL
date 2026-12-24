@@ -39,6 +39,65 @@ public class CommandProcessor {
             "CREATE", "USE", "DROP", "INSERT", "SELECT", "UPDATE", "DELETE", "DESCRIBE", "DESC"
     );
 
+    private static final Set<String> MULTILINE_CONTINUATION_TAILS = Set.of(
+            "VALUES", "SET", "WHERE", "ON", "AND", "OR", "JOIN", "INNER", "LEFT", "RIGHT"
+    );
+
+    /**
+     * Returns {@code true} only when a line genuinely looks like an incomplete multi-line
+     * FSQL statement (unclosed {@code (} or {@code /*}, trailing {@code ,}, or dangling clause keyword).
+     * Complete/bare words like {@code show} or {@code srfbc} execute immediately so the user
+     * gets instant feedback or an instant error instead of being trapped at {@code ...>}.
+     */
+    public boolean shouldContinueMultiline(String input) {
+        if (!startsFsqlStatement(input)) {
+            return false;
+        }
+        String trimmed = input.trim();
+        if (trimmed.startsWith("--")) {
+            return false;
+        }
+        if (trimmed.endsWith(",") || trimmed.endsWith("(")) {
+            return true;
+        }
+        // Unclosed block comment
+        int openComment = trimmed.lastIndexOf("/*");
+        int closeComment = trimmed.lastIndexOf("*/");
+        if (openComment > closeComment) {
+            return true;
+        }
+        // Unclosed parentheses outside single-quoted strings
+        int parenDepth = 0;
+        boolean inString = false;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c == '\'') {
+                inString = !inString;
+            } else if (!inString) {
+                if (c == '(') {
+                    parenDepth++;
+                } else if (c == ')') {
+                    parenDepth--;
+                }
+            }
+        }
+        if (parenDepth > 0) {
+            return true;
+        }
+        // Trailing continuation keyword (e.g. "ADD TO tracks VALUES")
+        int start = trimmed.length();
+        while (start > 0 && Character.isLetter(trimmed.charAt(start - 1))) {
+            start--;
+        }
+        if (start < trimmed.length()) {
+            String lastWord = trimmed.substring(start).toUpperCase(Locale.ROOT);
+            if (MULTILINE_CONTINUATION_TAILS.contains(lastWord)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private final DatabaseEngine engine;
 
     public CommandProcessor(DatabaseEngine engine) {
@@ -215,7 +274,8 @@ public class CommandProcessor {
         System.out.println(LAVENDER + "  TIME / DATE      " + WHITE + "Show current system date, time, and timezone");
         System.out.println(LAVENDER + "  CLEAR            " + WHITE + "Clear the terminal screen");
         System.out.println(LAVENDER + "  BANNER           " + WHITE + "Display the FilzaDB ASCII banner");
-        System.out.println(LAVENDER + "  EXIT / QUIT      " + WHITE + "Save, checkpoint, and shut down FilzaDB");
+        System.out.println(LAVENDER + "  EXIT / QUIT      " + WHITE + "Save & shut down (backup: Ctrl+C, or Ctrl+Z then Enter)");
+        System.out.println(LAVENDER + "  CANCEL / \\c      " + WHITE + "Cancel a multi-line '...>' input (or press Enter on blank line)");
         System.out.println(PURPLE + BOLD + "================================================" + RESET);
         System.out.println();
     }

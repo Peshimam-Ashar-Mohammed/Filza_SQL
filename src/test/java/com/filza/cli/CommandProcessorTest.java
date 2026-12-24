@@ -37,6 +37,14 @@ class CommandProcessorTest {
             assertFalse(processor.startsFsqlStatement("srfbc"));
             assertFalse(processor.startsFsqlStatement("fnd"));
 
+            // Only truly incomplete statements should enter multi-line '...>' buffering
+            assertTrue(processor.shouldContinueMultiline("MAKE TABLE tracks ("));
+            assertTrue(processor.shouldContinueMultiline("ADD TO tracks VALUES"));
+            assertTrue(processor.shouldContinueMultiline("/* multi-line comment"));
+            assertFalse(processor.shouldContinueMultiline("show"));
+            assertFalse(processor.shouldContinueMultiline("srfbc"));
+            assertFalse(processor.shouldContinueMultiline("FIND ALL IN tracks"));
+
             assertTrue(processor.process("HELP"));
             assertTrue(processor.process("SYNTAXES"));
             assertTrue(processor.process("SYNTAXES TABLE"));
