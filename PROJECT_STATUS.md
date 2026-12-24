@@ -1,34 +1,29 @@
 # FilzaDB Project Status
 
-- **Current Phase:** Phase 1 Complete → Starting Phase 2 (FSQL Lexer)
+- **Current Phase:** Phases 1–13 Complete (`v0.1.0`)
 - **Version:** `0.1.0`
 - **Language:** Java 21 / Maven / JUnit 5
 
 ## Completed Phases
 - [x] Phase 1 — Project Stabilization
-
-## In-Progress Features
-- None (starting Phase 2 — FSQL Lexer)
-
-## Pending Phases
-- [ ] Phase 2 — FSQL Language & Lexer
-- [ ] Phase 3 — Parser & AST
-- [ ] Phase 4 — Semantic Analysis
-- [ ] Phase 5 — Database Catalog (Persistent)
-- [ ] Phase 6 — Custom Binary Storage Engine (Pages + Records + Checksums)
-- [ ] Phase 7 — Query Execution Engine
-- [ ] Phase 8 — B+ Tree Indexing (Persistent)
-- [ ] Phase 9 — Transactions & Write-Ahead Logging (WAL) Recovery
-- [ ] Phase 10 — History, Preview & Undo
-- [ ] Phase 11 — Query Planner, Optimizer & Diagnostics
-- [ ] Phase 12 — Polished Interactive CLI
-- [ ] Phase 13 — Reliability, Edge Cases, Corruption & Benchmarks
-
-## Latest Build & Test Summary
-- `mvn clean package`: **BUILD SUCCESS** (1 test run, 0 failures, 0 errors, 0 skipped)
+- [x] Phase 2 — FSQL Language & Lexer
+- [x] Phase 3 — Parser & AST
+- [x] Phase 4 — Semantic Analysis
+- [x] Phase 5 — Persistent Database Catalog (`catalog.fdb`)
+- [x] Phase 6 — Custom Binary Slotted-Page Storage Engine (`.fdt`, CRC32)
+- [x] Phase 7 — Query Execution Engine (DDL, DML, JOIN, GROUP BY, HAVING, aggregates, ORDER BY, LIMIT/OFFSET)
+- [x] Phase 8 — Persistent B+ Tree Indexing (`.fidx`, CRC32, auto PK & UNIQUE indexes)
+- [x] Phase 9 — Transactions, WAL (`filza.wal`) & Crash Recovery
+- [x] Phase 10 — Persistent History (`history.flog`), `PREVIEW`, `SHOW HISTORY`, `UNDO`
+- [x] Phase 11 — Query Planner, Optimizer (`SeqScan` / `IndexScan`), `EXPLAIN`, `PROFILE`, `ANALYZE TABLE`
+- [x] Phase 12 — Polished Interactive CLI (multi-line `;`, DB/`[TX]` prompt, ASCII table formatter)
+- [x] Phase 13 — Integration, Persistence, Corruption, Recovery & Large-Dataset Tests + Documentation
 
 ## Known Limitations
-- Currently only the CLI shell and lifecycle skeleton exist. No FSQL queries execute yet.
+- Single-writer local engine (`READ COMMITTED` rollback/recovery; no MVCC or TCP server).
+- DDL statements are not row-undoable.
+- Joins use nested-loop execution.
+- `PREVIEW` supports `DELETE` and `UPDATE`.
 
-## Next Development Task
-- Implement Phase 2 (`TokenType`, immutable `Token`, `Lexer`, `LexerException`, and comprehensive JUnit 5 tests).
+## Latest Verification
+- `mvn clean package` running across 8 test classes (31 tests).

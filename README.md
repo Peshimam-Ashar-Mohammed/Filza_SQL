@@ -1,221 +1,100 @@
 # FilzaDB
 
-**A custom database engine built from scratch in Java 21.**
+**A custom relational database engine built from scratch in Java 21.**
 
-FilzaDB is a standalone database engine project designed to explore database internals end-to-end — storage formats, lexing, parsing, cataloging, query execution, transactions, recovery, indexing, and optimization — without relying on SQLite, MySQL, PostgreSQL, H2, Derby, or any other existing database engine.
-
-Its custom query language is **FSQL (Filza Structured Query Language)**, planned as a hybrid language combining familiar SQL-inspired syntax with human-readable administrative, safety, and diagnostic commands.
+FilzaDB implements its own query language (**FSQL**), lexer, recursive-descent parser, AST, semantic analyzer, persistent binary catalog, 4096-byte slotted-page storage engine with CRC32 integrity checks, persistent B+ tree indexes, write-ahead log (WAL) transactions & crash recovery, persistent history/undo, cost-aware query planner/optimizer, profiling diagnostics, and interactive purple/lavender CLI shell — with **zero external database engines** and **zero non-test runtime dependencies**.
 
 ---
 
-## Features Actually Implemented
+## Features Implemented (v0.1.0)
 
-At version **0.1.0 (Phase A — Project Stabilization)**, FilzaDB currently includes:
-
-- **Interactive CLI shell** (`Shell.java`) with a purple and lavender ANSI terminal theme and startup banner.
-- **Built-in command processor** (`CommandProcessor.java`) handling shell utility commands (`HELP`, `VERSION`, `STATUS`, `ABOUT`, `SYSINFO`, `CLEAR`, `BANNER`, `TIME`, `EXIT`).
-- **Engine lifecycle skeleton** (`DatabaseEngine.java`) supporting `start()`, `shutdown()`, and `isRunning()`.
-- **System diagnostics** via `SYSINFO` (OS, CPU count, JVM runtime, heap memory usage, and environment details).
-- **Maven + JUnit 5 build & test foundation** with a lifecycle smoke test (`DatabaseEngineTest`).
-- **Windows automation scripts** (`build.bat`, `run.bat`, `test.bat`, `dev.bat`, `scripts/git-push.bat`).
-- **GitHub Actions CI** running `mvn --batch-mode clean package` on Java 21.
-
-> **Not yet implemented:** FSQL execution, lexer (in-progress draft files only), parser, AST, catalog, persistent binary storage engine, transactions/WAL, undo/history, indexes, and query optimizer. See the [Development Roadmap](#development-roadmap) below.
-
----
-
-## Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| Java 21 | Core implementation language |
-| Apache Maven | Build, packaging, and dependency management |
-| JUnit 5 (`5.11.4`) | Unit and integration testing |
-| ANSI Escape Codes | Terminal styling (purple/lavender theme) |
-| GitHub Actions | Continuous integration (Java 21 + Maven) |
-
----
-
-## Requirements
-
-- **JDK 21** or later (`java -version`)
-- **Apache Maven 3.9+** (`mvn -version`)
-- **Git** (for version control and `scripts/git-push.bat`)
-- Windows 11/10 (batch scripts) or Linux / macOS (manual Maven commands)
-
----
-
-## Installation
-
-```bash
-git clone https://github.com/Peshimam-Ashar-Mohammed/Filza_SQL.git
-cd Filza_SQL
-```
+- **FSQL Lexer & Recursive-Descent Parser:** Case-insensitive keywords, preserved identifier/string casing, single- and multi-line comments, `''` string escaping, line/column errors, multi-statement `;` handling, sealed Java 21 AST records.
+- **Semantic Analysis & Persistent Catalog:** Custom binary `catalog.fdb` (`FLZC` + CRC32) storing databases, tables, columns (`INT`, `BIGINT`, `DECIMAL`, `TEXT`, `BOOLEAN`), `PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `DEFAULT`, indexes, and `ANALYZE TABLE` statistics.
+- **Custom Binary Storage Engine:** 4096-byte slotted-page table files (`.fdt`, `FLZT` + CRC32), schema-aware `ByteBuffer` `RecordCodec`, slot reuse, in-place and relocating updates, corruption/truncation detection.
+- **Full Query Execution:** `CREATE`/`DROP DATABASE`, `USE`, `CREATE`/`DROP TABLE`, `CREATE`/`DROP INDEX`, multi-row `INSERT`, `SELECT` (`DISTINCT`, `INNER`/`LEFT`/`RIGHT JOIN`, `WHERE`, `LIKE`, `BETWEEN`, `IN`, `IS NULL`, `GROUP BY`, `HAVING`, `COUNT`/`SUM`/`AVG`/`MIN`/`MAX`, `ORDER BY`, `LIMIT`, `OFFSET`), `UPDATE`, `DELETE`, `DESCRIBE`, `SHOW DATABASES`/`TABLES`/`TABLE STATUS`/`INDEXES`, `COUNT ROWS IN`.
+- **Persistent B+ Tree Indexes:** Custom binary `.fidx` files (`FLZI` + CRC32), exact & range scans, automatic unique indexes for `PRIMARY KEY` and `UNIQUE` columns.
+- **Transactions & WAL Recovery:** `BEGIN [TRANSACTION]`, `COMMIT`, `ROLLBACK`, append-only `filza.wal` (`FLZW` + CRC32) with `FileChannel.force(true)` durability, startup REDO/UNDO crash recovery, and clean-shutdown checkpointing. (Isolation: single-writer local `READ COMMITTED`.)
+- **Safety, History & Undo:** `PREVIEW DELETE`/`UPDATE`, persistent `history.flog` (`FLZH` + CRC32), `SHOW HISTORY`, `UNDO LAST`, `UNDO <id>` with compensating WAL entries.
+- **Query Planner, Optimizer & Diagnostics:** `EXPLAIN` (displays `SeqScan` vs `IndexScan`), `PROFILE` (real measured `System.nanoTime()`, rows scanned, data pages read, index usage), `ANALYZE TABLE`.
+- **Interactive CLI:** Preserved purple/lavender ANSI theme, multi-line `;`-buffered input, active DB & `[TX]` prompt indicator, ASCII box table formatter, built-in commands (`HELP`, `VERSION`, `STATUS`, `ABOUT`, `SYSINFO`, `CLEAR`, `BANNER`, `TIME`, `EXIT`).
 
 ---
 
 ## Quick Start (Windows)
 
-Run the interactive CLI directly from Command Prompt or by double-clicking:
-
 ```bat
 run.bat
 ```
 
-`run.bat` verifies Java is installed, automatically runs `mvn clean package` if compiled classes are missing, and launches the FilzaDB CLI in the current terminal session.
-
-### Other Windows Scripts
-
 | Script | Purpose |
 |---|---|
-| `build.bat` | Verify Java/Maven and run `mvn clean package` (pass `--no-pause` for non-interactive use) |
-| `test.bat` | Verify Java/Maven and run `mvn test` (pass `--no-pause` for non-interactive use) |
+| `build.bat` | Verify Java/Maven and run `mvn clean package` (`--no-pause` supported) |
+| `test.bat` | Run the JUnit 5 test suite (`mvn test`) |
 | `run.bat` | Build if needed and launch the FilzaDB CLI |
-| `dev.bat` | Run a full build & test (`build.bat --no-pause`), then launch `run.bat` only if the build succeeds |
-| `scripts\git-push.bat` | Stage intended files, show staged diff summary, prompt for message and confirmation, commit, and push to `origin` |
+| `dev.bat` | Build & test, then launch CLI only if the build succeeds |
+| `scripts\git-push.bat` | Review staged diff, prompt for message & confirmation, commit and push |
 
----
-
-## Build, Test, and Run (Linux / macOS / Manual Maven)
+## Manual Build, Test & Run (Linux / macOS / Windows)
 
 ```bash
-# Clean, compile, run tests, and package the JAR
 mvn clean package
-
-# Run the test suite only
 mvn test
-
-# Launch FilzaDB using compiled classes
-java -cp target/classes com.filza.Main
-
-# Or launch the packaged executable JAR
 java -jar target/filzadb-0.1.0.jar
+# or
+java -cp target/classes com.filza.Main
 ```
 
 ---
 
-## Available CLI Commands
+## Example FSQL Session
 
-These commands are currently implemented in `CommandProcessor.java` (case-insensitive):
+```sql
+CREATE DATABASE filza;
+USE filza;
 
-| Command | Description |
-|---|---|
-| `HELP` | Display available shell commands |
-| `VERSION` | Show FilzaDB, FSQL runtime, and Java version info |
-| `STATUS` | Display current engine status and subsystem states |
-| `ABOUT` | Show information about FilzaDB |
-| `SYSINFO` | Display OS, CPU, JVM, memory, and environment details |
-| `CLEAR` | Clear the terminal screen |
-| `BANNER` | Reprint the FilzaDB ASCII banner |
-| `TIME` | Display current local date, time, and timezone |
-| `EXIT` | Shut down FilzaDB cleanly |
+CREATE TABLE users (
+    id INT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE,
+    age INT DEFAULT 18
+);
 
----
+INSERT INTO users VALUES
+    (1, 'Ashar', 'ashar@filza.dev', 19),
+    (2, 'Alex', 'alex@filza.dev', 22);
 
-## Architecture Overview
+SELECT * FROM users ORDER BY age DESC;
+COUNT ROWS IN users;
 
-FilzaDB separates CLI interaction, engine lifecycle, language processing, execution, and storage into distinct packages so the engine can eventually be embedded independently of its shell.
+PREVIEW DELETE FROM users WHERE age < 20;
+DELETE FROM users WHERE age < 20;
+SHOW HISTORY;
+UNDO LAST;
 
-```text
-User Input
-   │
-   ▼
-com.filza.cli (Shell, CommandProcessor)
-   │
-   ▼
-com.filza.engine (DatabaseEngine)
-   │
-   ├── com.filza.sql (lexer → parser → ast)     [Planned / Draft]
-   ├── com.filza.catalog                        [Planned]
-   ├── com.filza.optimizer                      [Planned]
-   ├── com.filza.execution                      [Planned]
-   ├── com.filza.storage (page, record, index)  [Planned]
-   ├── com.filza.transaction                    [Planned]
-   └── com.filza.history                        [Planned]
+EXPLAIN SELECT * FROM users WHERE id = 1;
+PROFILE SELECT * FROM users WHERE id = 1;
+ANALYZE TABLE users;
 ```
 
 ---
 
-## Project Structure
+## Known Limitations
 
-```text
-.
-├── .github/
-│   └── workflows/
-│       └── ci.yml                  # GitHub Actions Maven CI (Java 21)
-├── data/
-│   └── .gitkeep                    # Runtime database files live here (gitignored)
-├── scripts/
-│   └── git-push.bat                # Interactive safe commit & push helper
-├── src/
-│   ├── main/java/com/filza/
-│   │   ├── Main.java               # Application entry point
-│   │   ├── cli/                    # Interactive shell & command processor
-│   │   │   ├── Shell.java
-│   │   │   └── CommandProcessor.java
-│   │   ├── engine/                 # Database engine lifecycle coordinator
-│   │   │   └── DatabaseEngine.java
-│   │   ├── sql/
-│   │   │   ├── lexer/              # Draft files (Phase B — not yet implemented)
-│   │   │   ├── parser/             # Planned (Phase C)
-│   │   │   └── ast/                # Planned (Phase C)
-│   │   ├── catalog/                # Planned (Phase D)
-│   │   ├── storage/                # Planned (Phase E)
-│   │   │   ├── page/
-│   │   │   └── index/
-│   │   ├── execution/              # Planned (Phase F)
-│   │   ├── transaction/            # Planned (Phase G)
-│   │   ├── history/                # Planned (Phase G)
-│   │   ├── optimizer/              # Planned (Phase H)
-│   │   └── util/                   # Planned shared utilities
-│   └── test/java/com/filza/
-│       └── engine/
-│           └── DatabaseEngineTest.java
-├── .gitignore
-├── build.bat
-├── run.bat
-├── test.bat
-├── dev.bat
-├── pom.xml
-├── README.md
-├── FSQL_LANGUAGE.md                # Draft FSQL language specification
-├── CHANGELOG.md
-└── CONTRIBUTING.md
-```
-
----
-
-## Development Roadmap
-
-- [x] **Phase A — Project Stabilization:** Repo audit, `.gitignore`, untracked `target/`, Maven/JAR config, Windows scripts, CI, documentation, smoke test
-- [ ] **Phase B — FSQL Lexer:** `TokenType`, `Token` (with line/column), `Lexer`, `LexerException`, comprehensive JUnit tests
-- [ ] **Phase C — Parser & AST:** Recursive-descent parser for `CREATE DATABASE`, `USE`, `CREATE TABLE`, `INSERT`, `SELECT`, `SHOW`, `DESCRIBE`
-- [ ] **Phase D — Catalog:** Database/table/column metadata, data types, validation, persistence
-- [ ] **Phase E — Storage Engine:** Custom binary page-based storage format with integrity checks
-- [ ] **Phase F — Query Execution:** Table scan, insert, projection, filtering, update, delete, sorting
-- [ ] **Phase G — Safety & Recovery:** `PREVIEW`, confirmation, transactions, WAL, crash recovery, history, `UNDO LAST`
-- [ ] **Phase H — Performance:** B+/B-tree indexes, query plans, `EXPLAIN`, `PROFILE`, `ANALYZE TABLE`, optimizer
-- [ ] **Phase I — Reliability:** Expanded tests, persistence/restart tests, corruption tests, benchmarks
+- Single-writer local engine (`READ COMMITTED` rollback/recovery; no multi-client network server or MVCC concurrency).
+- DDL statements (`CREATE`/`DROP`) are auto-committed and not recorded in row-level `UNDO`.
+- Nested-loop joins currently scan joined tables sequentially.
+- `PREVIEW` currently supports `DELETE` and `UPDATE`.
 
 ---
 
 ## Documentation
 
-- [FSQL_LANGUAGE.md](FSQL_LANGUAGE.md) — Draft language specification for FSQL
-- [CHANGELOG.md](CHANGELOG.md) — Milestone and release history
-- [CONTRIBUTING.md](CONTRIBUTING.md) — Workflow, coding standards, and commit conventions
-
----
-
-## Current Implementation Status
-
-- **Version:** `0.1.0`
-- **Phase:** A (Project Stabilization)
-- **Language:** Java 21
-- **Query Language:** FSQL (draft specification; execution not yet implemented)
-- **Persistence:** Not yet implemented
-- **License:** Not yet specified
-
----
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System design, pipeline, and isolation model
+- [STORAGE_FORMAT.md](STORAGE_FORMAT.md) — Custom binary file format specs (`.fdb`, `.fdt`, `.fidx`, `.wal`, `.flog`)
+- [FSQL_LANGUAGE.md](FSQL_LANGUAGE.md) — Complete FSQL language reference
+- [ROADMAP.md](ROADMAP.md) — Phase-by-phase completion status
+- [PROJECT_STATUS.md](PROJECT_STATUS.md) — Current build, test, and milestone tracking
+- [CHANGELOG.md](CHANGELOG.md) — Change history
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Contribution guidelines
 
 *Built from scratch under the Filza project.*

@@ -1,203 +1,116 @@
-# FSQL — Filza Structured Query Language Specification
+# FSQL — Filza Structured Query Language Reference
 
-> **Status: DRAFT (v0.1.0)**
+> **Status: Implemented (v0.1.0)**
 >
-> This document defines the **proposed** design of FSQL for FilzaDB.
-> **None of the FSQL statements below are executed by the engine yet.**
-> Currently, only built-in CLI shell commands (`HELP`, `VERSION`, `STATUS`, `ABOUT`, `SYSINFO`, `CLEAR`, `BANNER`, `TIME`, `EXIT`) are implemented in `CommandProcessor.java`.
-> Draft placeholder files exist under `src/main/java/com/filza/sql/lexer/` (`TokenType.java`, `Token.java`, empty `Lexer.java`) and will be completed in **Phase B**.
+> This specification matches the FSQL features actually implemented and tested in FilzaDB `0.1.0`.
 
----
+## 1. Lexical Rules
 
-## 1. Design Goals
+- **Keywords:** Case-insensitive (`SELECT`, `select`, `Select` are equivalent). Original token spelling is preserved.
+- **Identifiers:** Start with a letter or `_`, followed by letters, digits, or `_`. Original spelling is preserved for display; catalog lookups are case-insensitive.
+- **Strings:** Single-quoted (`'Ashar'`). Escape literal single quotes by doubling (`'O''Brien'`).
+- **Numbers:** Integers (`42`) and decimals (`3.14`).
+- **Comments:** Single-line `-- ...` and multi-line `/* ... */`.
+- **Statements:** Terminated by `;`. Multiple statements may appear in a single input separated by `;`.
+- **Errors:** Lexical, syntax, semantic, catalog, execution, and storage errors report clear messages including 1-based line and column where applicable.
 
-FSQL is a hybrid query language combining:
-- **SQL-inspired syntax** for familiar relational operations.
-- **Human-readable administrative commands** (`SHOW`, `DESCRIBE`, `COUNT ROWS IN`).
-- **Built-in safety and recovery commands** (`PREVIEW`, `SHOW HISTORY`, `UNDO LAST`).
-- **Performance and diagnostic commands** (`EXPLAIN`, `PROFILE`, `SHOW INDEXES`, `ANALYZE TABLE`).
+## 2. Data Types
 
----
-
-## 2. Case Sensitivity Rules
-
-- **Keywords:** Case-insensitive. `SELECT`, `select`, and `Select` are equivalent.
-- **Identifiers (databases, tables, columns):** Preserve original spelling as written in token values. (Exact case-sensitivity behavior for name lookup will be finalized in Phase D — Catalog; default conservative proposal is case-insensitive matching while preserving declared casing for display.)
-- **String literals:** Case-sensitive. Original characters and casing are preserved verbatim.
-
----
-
-## 3. Comments *(Planned)*
-
-- Single-line comment: `-- comment to end of line`
-- Block comment *(optional / later milestone)*: `/* multi-line comment */`
-
----
-
-## 4. Semicolon Handling *(Planned)*
-
-- Statements are terminated by `;`.
-- In interactive CLI mode, single-statement trailing semicolons are required by FSQL grammar; behavior for missing semicolons will produce a clear syntax error pointing to the expected position (line and column).
-
----
-
-## 5. String Escaping *(Planned)*
-
-- String literals are enclosed in single quotes: `'Ashar'`.
-- Escaped single quote inside a string follows standard SQL doubling: `'O''Brien'` → `O'Brien`.
-- Backslash escaping is **not** assumed by default (may be revisited only if documented explicitly).
-- Unterminated string literals must raise a `LexerException` with starting line and column.
-
----
-
-## 6. Data Types *(Planned)*
-
-| Type | Description | Status |
+| Type | Aliases | Storage Representation |
 |---|---|---|
-| `INT` | 32-bit signed integer (or 64-bit if revised before Phase E) | Planned |
-| `DECIMAL` | Floating/decimal numeric literal support at lexer level; exact storage representation TBD in Phase D/E | Planned |
-| `TEXT` | Variable-length UTF-8 string | Planned |
-| `BOOLEAN` *(future)* | `TRUE` / `FALSE` | Future |
-| `NULL` | Absence of a value | Planned |
+| `INT` | `INTEGER` | 32-bit signed integer |
+| `BIGINT` | `LONG` | 64-bit signed integer |
+| `DECIMAL` | `FLOAT`, `DOUBLE` | 64-bit IEEE-754 double |
+| `TEXT` | `VARCHAR`, `STRING` | Length-prefixed UTF-8 string |
+| `BOOLEAN` | `BOOL` | 1-byte boolean (`TRUE` / `FALSE`) |
 
----
+## 3. Operators & Expressions
 
-## 7. Operators *(Planned)*
+- **Arithmetic:** `+`, `-`, `*`, `/`, `%`, unary `-`
+- **Comparison:** `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`
+- **Predicates:** `IS [NOT] NULL`, `[NOT] LIKE` (`%` and `_` wildcards, case-insensitive), `[NOT] BETWEEN a AND b`, `[NOT] IN (v1, v2, ...)`
+- **Logical:** `AND`, `OR`, `NOT`
+- **Scalar functions:** `UPPER(x)`, `LOWER(x)`, `LENGTH(x)`, `ABS(x)`
+- **Aggregates:** `COUNT(*)`, `COUNT(col)`, `SUM(col)`, `AVG(col)`, `MIN(col)`, `MAX(col)`
 
-### Arithmetic
-| Operator | Meaning |
-|---|---|
-| `+` | Addition |
-| `-` | Subtraction |
-| `*` | Multiplication (also wildcard in `SELECT *`) |
-| `/` | Division |
-| `%` | Modulo |
+## 4. Supported Statements
 
-### Comparison
-| Operator | Meaning |
-|---|---|
-| `=` | Equal to (also used for assignment in `UPDATE ... SET col = val`) |
-| `!=` or `<>` | Not equal to |
-| `>` | Greater than |
-| `<` | Less than |
-| `>=` | Greater than or equal to |
-| `<=` | Less than or equal to |
-
-### Logical
-- `AND`
-- `OR`
-- `NOT`
-
----
-
-## 8. Punctuation
-
-| Symbol | Purpose |
-|---|---|
-| `,` | List separator (columns, values) |
-| `;` | Statement terminator |
-| `.` | Qualified names (e.g., `db.table`, `table.column`) |
-| `(` `)` | Grouping, column definitions, value lists |
-
----
-
-## 9. Keywords & Reserved Keywords *(Draft)*
-
-### Existing draft `TokenType` keywords (`src/main/java/com/filza/sql/lexer/TokenType.java`)
-- **SQL-style:** `SELECT`, `FROM`, `WHERE`, `CREATE`, `DATABASE`, `TABLE`, `INSERT`, `INTO`, `VALUES`, `UPDATE`, `SET`, `DELETE`, `DROP`, `USE`, `SHOW`, `DESCRIBE`, `ORDER`, `BY`, `GROUP`, `HAVING`, `LIMIT`, `OFFSET`, `ASC`, `DESC`, `AND`, `OR`, `NOT`, `NULL`, `AS`, `DISTINCT`
-- **FSQL-specific:** `PREVIEW`, `UNDO`, `HISTORY`, `EXPLAIN`, `PROFILE`, `ANALYZE`
-
-### Additional keywords needed by target grammar (to be added in Phase B)
-- `DATABASES`, `TABLES`, `INDEXES`, `COUNT`, `ROWS`, `IN`, `LAST`
-- Data type keywords: `INT`, `TEXT`, `DECIMAL` *(or parsed as type identifiers — decision finalized in Phase B/C)*
-
-> All keywords listed as reserved cannot be used as unquoted identifiers once the lexer and parser are implemented.
-
----
-
-## 10. Proposed Statement Grammar *(Draft)*
-
-### Database & Schema Management (Phase C target)
-```sql
-CREATE DATABASE <database_name>;
-USE <database_name>;
-
-CREATE TABLE <table_name> (
-    <column_name> <data_type>,
-    ...
-);
-```
-
-Example:
+### Database & Schema (DDL)
 ```sql
 CREATE DATABASE filza;
+DROP DATABASE filza;
 USE filza;
 
 CREATE TABLE users (
-    id INT,
-    name TEXT,
-    age INT
+    id INT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE,
+    age INT DEFAULT 18
 );
+DROP TABLE users;
+
+CREATE [UNIQUE] INDEX idx_age ON users (age);
+DROP INDEX idx_age ON users;
 ```
 
-### Data Manipulation (Phase C / F target)
+### Data Manipulation (DML)
 ```sql
-INSERT INTO <table_name> VALUES (<expr>, ...);
-SELECT <column_list | *> FROM <table_name> [WHERE <condition>] [ORDER BY <column> [ASC | DESC]] [LIMIT <n>];
-UPDATE <table_name> SET <column> = <expr>, ... [WHERE <condition>];
-DELETE FROM <table_name> [WHERE <condition>];
+INSERT INTO users VALUES (1, 'Ashar', 'ashar@filza.dev', 19), (2, 'Alex', 'alex@filza.dev', 22);
+INSERT INTO users (id, name, email) VALUES (3, 'Liam', 'liam@filza.dev');
+
+SELECT [DISTINCT] <items | *>
+FROM <table> [alias]
+[{INNER | LEFT | RIGHT} JOIN <other> [alias] ON <cond>]
+[WHERE <cond>]
+[GROUP BY <expr>, ...]
+[HAVING <cond>]
+[ORDER BY <expr> [ASC | DESC], ...]
+[LIMIT <n>]
+[OFFSET <n>];
+
+UPDATE users SET age = age + 1 WHERE id = 1;
+DELETE FROM users WHERE age < 18;
 ```
 
-Examples:
-```sql
-INSERT INTO users VALUES (1, 'Ashar', 19);
-SELECT * FROM users;
-UPDATE users SET age = 20 WHERE id = 1;
-DELETE FROM users WHERE id = 1;
-```
-
-### Human-Readable Administrative Commands (Phase C / F target)
+### Human-Readable Administrative Commands
 ```sql
 SHOW DATABASES;
 SHOW TABLES;
-DESCRIBE <table_name>;
-COUNT ROWS IN <table_name>;
+SHOW TABLE STATUS;
+SHOW INDEXES FROM users;
+DESCRIBE users;
+COUNT ROWS IN users;
 ```
 
-### Safety & Recovery Commands (Phase G target)
+### Transactions, Safety & History
 ```sql
-PREVIEW DELETE FROM <table_name> [WHERE <condition>];
+BEGIN [TRANSACTION];
+COMMIT;
+ROLLBACK;
+
+PREVIEW DELETE FROM users WHERE age < 18;
+PREVIEW UPDATE users SET age = 20 WHERE id = 1;
 SHOW HISTORY;
 UNDO LAST;
+UNDO <operation_id>;
 ```
 
-> `UNDO LAST` will only be enabled once real before-state / recovery logging is recorded on disk (Phase G).
-
-### Performance & Diagnostics Commands (Phase H target)
+### Query Diagnostics & Optimizer
 ```sql
-EXPLAIN <query>;
-PROFILE <query>;
-SHOW INDEXES FROM <table_name>;
-ANALYZE TABLE <table_name>;
+EXPLAIN SELECT * FROM users WHERE id = 1;
+PROFILE SELECT * FROM users WHERE age BETWEEN 18 AND 25;
+ANALYZE TABLE users;
 ```
 
----
+## 5. Differences Between FSQL and Standard SQL
 
-## 11. Error Reporting *(Planned)*
-
-Errors from lexing, parsing, catalog validation, and execution will report:
-- Error phase/type (e.g., `LexerException`, later `ParserException`, etc.)
-- Human-readable message explaining what failed
-- Source position, 1-based line number, and 1-based column number where applicable
-
----
-
-## 12. Differences Between FSQL and Standard SQL
-
-| Area | Standard SQL | FSQL (Proposed) |
+| Feature | Standard SQL | FSQL |
 |---|---|---|
 | Row count shorthand | `SELECT COUNT(*) FROM t;` | Adds `COUNT ROWS IN t;` |
-| Safety preview | Not standard | Adds `PREVIEW DELETE FROM ...;` (and future destructive previews) |
-| Built-in undo | Requires manual transaction rollback | Plans `SHOW HISTORY;` and `UNDO LAST;` backed by real recovery logs |
-| Diagnostics | Vendor-specific (`EXPLAIN ANALYZE`, etc.) | Unified `EXPLAIN`, `PROFILE`, `SHOW INDEXES FROM`, `ANALYZE TABLE` |
-| Scope | Full ANSI SQL feature set | Intentionally minimal, incrementally built from scratch |
+| Non-destructive preview | Not standard | `PREVIEW DELETE ...;` and `PREVIEW UPDATE ...;` |
+| Built-in history & undo | Manual rollback only | Persistent `SHOW HISTORY;`, `UNDO LAST;`, `UNDO <id>;` |
+| Diagnostics | Vendor-specific | Unified `EXPLAIN`, `PROFILE`, `ANALYZE TABLE`, `SHOW TABLE STATUS`, `SHOW INDEXES FROM` |
+
+## 6. Reserved Keywords
+
+`SELECT`, `FROM`, `WHERE`, `CREATE`, `DATABASE`, `DATABASES`, `TABLE`, `TABLES`, `INDEX`, `INDEXES`, `ON`, `INSERT`, `INTO`, `VALUES`, `UPDATE`, `SET`, `DELETE`, `DROP`, `USE`, `SHOW`, `DESCRIBE`, `ORDER`, `BY`, `GROUP`, `HAVING`, `LIMIT`, `OFFSET`, `ASC`, `DESC`, `AND`, `OR`, `NOT`, `NULL`, `IS`, `IN`, `LIKE`, `BETWEEN`, `AS`, `DISTINCT`, `JOIN`, `INNER`, `LEFT`, `RIGHT`, `PRIMARY`, `KEY`, `UNIQUE`, `DEFAULT`, `STATUS`, `INT`, `INTEGER`, `BIGINT`, `DECIMAL`, `FLOAT`, `DOUBLE`, `TEXT`, `VARCHAR`, `BOOLEAN`, `BOOL`, `TRUE`, `FALSE`, `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `BEGIN`, `TRANSACTION`, `COMMIT`, `ROLLBACK`, `ROWS`, `PREVIEW`, `UNDO`, `LAST`, `HISTORY`, `EXPLAIN`, `PROFILE`, `ANALYZE`.

@@ -322,11 +322,16 @@ public class Catalog {
     public TableMetadata createTable(String dbName, TableMetadata table) {
         DatabaseMetadata db = requireDatabase(dbName);
         db.addTable(table);
-        // Automatically register an index for the PRIMARY KEY column
-        table.getPrimaryKeyColumn().ifPresent(pk -> {
-            String pkIdxName = "pk_" + table.getName().toLowerCase(Locale.ROOT) + "_" + pk.name().toLowerCase(Locale.ROOT);
-            table.addIndex(new IndexMetadata(pkIdxName, table.getName(), pk.name(), true));
-        });
+        // Automatically register unique B+ tree indexes for PRIMARY KEY and UNIQUE columns
+        for (ColumnMetadata col : table.getColumns()) {
+            if (col.primaryKey()) {
+                String pkIdxName = "pk_" + table.getName().toLowerCase(Locale.ROOT) + "_" + col.name().toLowerCase(Locale.ROOT);
+                table.addIndex(new IndexMetadata(pkIdxName, table.getName(), col.name(), true));
+            } else if (col.unique()) {
+                String uqIdxName = "uq_" + table.getName().toLowerCase(Locale.ROOT) + "_" + col.name().toLowerCase(Locale.ROOT);
+                table.addIndex(new IndexMetadata(uqIdxName, table.getName(), col.name(), true));
+            }
+        }
         save();
         return table;
     }
