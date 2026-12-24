@@ -23,10 +23,19 @@ class CommandProcessorTest {
         try {
             CommandProcessor processor = new CommandProcessor(engine);
             assertTrue(processor.isBuiltInCommand("HELP"));
+            assertTrue(processor.isBuiltInCommand("DATE"));
+            assertTrue(processor.isBuiltInCommand("TIME"));
             assertTrue(processor.isBuiltInCommand("SYNTAXES"));
             assertTrue(processor.isBuiltInCommand("syntax select"));
             assertTrue(processor.isBuiltInCommand("status;"));
             assertFalse(processor.isBuiltInCommand("SELECT * FROM users;"));
+            assertFalse(processor.isBuiltInCommand("srfbc"));
+
+            assertTrue(processor.startsFsqlStatement("MAKE TABLE tracks ("));
+            assertTrue(processor.startsFsqlStatement("FIND ALL IN tracks"));
+            assertTrue(processor.startsFsqlStatement("-- comment"));
+            assertFalse(processor.startsFsqlStatement("srfbc"));
+            assertFalse(processor.startsFsqlStatement("fnd"));
 
             assertTrue(processor.process("HELP"));
             assertTrue(processor.process("SYNTAXES"));
@@ -36,6 +45,7 @@ class CommandProcessorTest {
             assertTrue(processor.process("VERSION"));
             assertTrue(processor.process("ABOUT"));
             assertTrue(processor.process("TIME"));
+            assertTrue(processor.process("DATE"));
             assertTrue(processor.process("SYSINFO"));
             assertTrue(processor.process("CREATE DATABASE cli_db;"));
             assertTrue(processor.process("USE cli_db;"));

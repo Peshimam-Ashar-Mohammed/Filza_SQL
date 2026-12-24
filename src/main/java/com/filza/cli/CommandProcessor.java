@@ -30,7 +30,13 @@ public class CommandProcessor {
 
     private static final Set<String> BUILT_IN_COMMANDS = Set.of(
             "HELP", "GUIDE", "EXAMPLES", "SYNTAX", "SYNTAXES",
-            "VERSION", "STATUS", "ABOUT", "CLEAR", "BANNER", "TIME", "SYSINFO", "EXIT", "QUIT"
+            "VERSION", "STATUS", "ABOUT", "CLEAR", "BANNER", "TIME", "DATE", "SYSINFO", "EXIT", "QUIT"
+    );
+
+    private static final Set<String> FSQL_STATEMENT_STARTERS = Set.of(
+            "MAKE", "OPEN", "CLOSE", "REMOVE", "ADD", "FIND", "CHANGE", "INSPECT", "COUNT",
+            "SHOW", "PREVIEW", "UNDO", "BEGIN", "COMMIT", "ROLLBACK", "EXPLAIN", "PROFILE", "ANALYZE",
+            "CREATE", "USE", "DROP", "INSERT", "SELECT", "UPDATE", "DELETE", "DESCRIBE", "DESC"
     );
 
     private final DatabaseEngine engine;
@@ -50,6 +56,32 @@ public class CommandProcessor {
         return normalized.startsWith("HELP ")
                 || normalized.startsWith("SYNTAX ")
                 || normalized.startsWith("SYNTAXES ");
+    }
+
+    /**
+     * Returns {@code true} if {@code input} starts with a valid FSQL statement keyword
+     * or SQL comment, indicating that multi-line buffering until {@code ;} makes sense.
+     */
+    public boolean startsFsqlStatement(String input) {
+        if (input == null) {
+            return false;
+        }
+        String trimmed = input.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        if (trimmed.startsWith("--") || trimmed.startsWith("/*")) {
+            return true;
+        }
+        int end = 0;
+        while (end < trimmed.length() && (Character.isLetterOrDigit(trimmed.charAt(end)) || trimmed.charAt(end) == '_')) {
+            end++;
+        }
+        if (end == 0) {
+            return false;
+        }
+        String firstWord = trimmed.substring(0, end).toUpperCase(Locale.ROOT);
+        return FSQL_STATEMENT_STARTERS.contains(firstWord);
     }
 
     public boolean process(String input) {
@@ -88,7 +120,7 @@ public class CommandProcessor {
             case "ABOUT" -> showAbout();
             case "CLEAR" -> clearScreen();
             case "BANNER" -> showBanner();
-            case "TIME" -> showTime();
+            case "TIME", "DATE" -> showTime();
             case "SYSINFO" -> showSystemInfo();
             case "EXIT", "QUIT" -> {
                 System.out.println("\n" + LAVENDER + "Exiting FilzaDB shell..." + RESET);
@@ -175,7 +207,15 @@ public class CommandProcessor {
         System.out.println(LAVENDER + "  SHOW TABLE STATUS " + WHITE + "View rows, pages, indexes & last analyzed time");
         System.out.println();
         System.out.println(LAVENDER + BOLD + "[ SHELL UTILITIES ]" + RESET);
-        System.out.println(DIM + "  VERSION | STATUS | ABOUT | SYSINFO | TIME | CLEAR | BANNER | EXIT" + RESET);
+        System.out.println(LAVENDER + "  HELP             " + WHITE + "Show this help screen");
+        System.out.println(LAVENDER + "  VERSION          " + WHITE + "Show FilzaDB, Java, and storage format version info");
+        System.out.println(LAVENDER + "  STATUS           " + WHITE + "Show engine, active DB, storage, index & TX status");
+        System.out.println(LAVENDER + "  ABOUT            " + WHITE + "About FilzaDB");
+        System.out.println(LAVENDER + "  SYSINFO          " + WHITE + "Show detailed OS, CPU, JVM, memory & environment info");
+        System.out.println(LAVENDER + "  TIME / DATE      " + WHITE + "Show current system date, time, and timezone");
+        System.out.println(LAVENDER + "  CLEAR            " + WHITE + "Clear the terminal screen");
+        System.out.println(LAVENDER + "  BANNER           " + WHITE + "Display the FilzaDB ASCII banner");
+        System.out.println(LAVENDER + "  EXIT / QUIT      " + WHITE + "Save, checkpoint, and shut down FilzaDB");
         System.out.println(PURPLE + BOLD + "================================================" + RESET);
         System.out.println();
     }
@@ -491,8 +531,8 @@ public class CommandProcessor {
                     * Single quotes escape by doubling: 'O''Brien'.
                     * Comments: -- single line   or   /* multi-line */.
                     * Run multiple statements on one line separated by ';'.
-                    * Built-ins (HELP, SYNTAXES, STATUS, VERSION, SYSINFO, CLEAR, BANNER, TIME, EXIT)
-                      do not require a trailing ';'.
+                    * Built-ins (HELP, GUIDE, EXAMPLES, SYNTAXES, STATUS, VERSION, ABOUT,
+                      SYSINFO, TIME, DATE, CLEAR, BANNER, EXIT, QUIT) do not require ';'.
                     """,
                     """
                     -- Create & inspect in one go

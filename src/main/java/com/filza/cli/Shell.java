@@ -59,6 +59,20 @@ public class Shell {
                     continue;
                 }
 
+                // Immediately report unknown commands instead of trapping the user at '...>'
+                if (buffer.length() == 0 && !trimmed.endsWith(";") && !processor.startsFsqlStatement(trimmed)) {
+                    if (!processor.process(trimmed)) {
+                        break;
+                    }
+                    continue;
+                }
+
+                if (buffer.length() > 0 && trimmed.equalsIgnoreCase("CANCEL")) {
+                    buffer.setLength(0);
+                    System.out.println(DIM + "Statement buffer cleared." + RESET);
+                    continue;
+                }
+
                 if (buffer.length() > 0) {
                     buffer.append('\n');
                 }
