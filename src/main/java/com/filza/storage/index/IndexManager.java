@@ -22,6 +22,7 @@ public class IndexManager {
 
     private final StorageManager storageManager;
     private final Map<String, BPlusTree> loadedIndexes = new LinkedHashMap<>();
+    private final java.util.Set<String> dirtyIndexes = new java.util.HashSet<>();
 
     public IndexManager(StorageManager storageManager) {
         this.storageManager = storageManager;
@@ -90,7 +91,7 @@ public class IndexManager {
             int colIdx = table.requireColumnIndex(index.columnName());
             BPlusTree tree = getOrOpen(dbName, table, index);
             tree.insert(values[colIdx], rowId);
-            save(dbName, table, index, tree);
+            dirtyIndexes.add(cacheKey(dbName, table.getName(), index.name()));
         }
     }
 
@@ -99,7 +100,7 @@ public class IndexManager {
             int colIdx = table.requireColumnIndex(index.columnName());
             BPlusTree tree = getOrOpen(dbName, table, index);
             tree.delete(oldValues[colIdx], rowId);
-            save(dbName, table, index, tree);
+            dirtyIndexes.add(cacheKey(dbName, table.getName(), index.name()));
         }
     }
 
@@ -111,15 +112,20 @@ public class IndexManager {
             if (oldKey == null && newKey == null) {
                 continue;
             }
+            if (oldKey != null && newKey != null && com.filza.catalog.DataType.compareValues(oldKey, newKey) == 0) {
+                continue; // Avoid unnecessary B+ tree mutation and disk save when key is unchanged
+            }
             BPlusTree tree = getOrOpen(dbName, table, index);
             tree.delete(oldKey, rowId);
             tree.insert(newKey, rowId);
-            save(dbName, table, index, tree);
+            dirtyIndexes.add(cacheKey(dbName, table.getName(), index.name()));
         }
     }
 
     public void dropIndex(String dbName, String tableName, String indexName) {
-        loadedIndexes.remove(cacheKey(dbName, tableName, indexName));
+        String key = cacheKey(dbName, tableName, indexName);
+        loadedIndexes.remove(key);
+        dirtyIndexes.remove(key);
         Path path = storageManager.getIndexFilePath(dbName, tableName, indexName);
         try {
             Files.deleteIfExists(path);
@@ -134,20 +140,27 @@ public class IndexManager {
         }
     }
 
+    /**
+     * Flushes all dirty in-memory B+ tree indexes atomically to disk before commit/checkpoint.
+     */
     public void flushAll() {
-        for (Map.Entry<String, BPlusTree> entry : loadedIndexes.entrySet()) {
-            // Persisted on mutation; map holds live cache
-            String[] parts = entry.getKey().split("\\|", 3);
-            if (parts.length == 3) {
-                Path path = storageManager.getIndexFilePath(parts[0], parts[1], parts[2]);
-                entry.getValue().save(path);
+        for (String key : new java.util.ArrayList<>(dirtyIndexes)) {
+            BPlusTree tree = loadedIndexes.get(key);
+            if (tree != null) {
+                String[] parts = key.split("\\|", 3);
+                if (parts.length == 3) {
+                    Path path = storageManager.getIndexFilePath(parts[0], parts[1], parts[2]);
+                    tree.save(path);
+                }
             }
         }
+        dirtyIndexes.clear();
     }
 
     public void clearCacheForDatabase(String dbName) {
         String prefix = dbName.toLowerCase(Locale.ROOT) + "|";
         loadedIndexes.entrySet().removeIf(e -> e.getKey().startsWith(prefix));
+        dirtyIndexes.removeIf(k -> k.startsWith(prefix));
     }
 
     private void save(String dbName, TableMetadata table, IndexMetadata index, BPlusTree tree) {

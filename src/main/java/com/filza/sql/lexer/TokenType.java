@@ -101,6 +101,8 @@ public enum TokenType {
     EXPLAIN,
     PROFILE,
     ANALYZE,
+    CHECK,
+    REINDEX,
 
     // Identifiers and literals
     IDENTIFIER,
@@ -220,7 +222,9 @@ public enum TokenType {
             Map.entry("HISTORY", HISTORY),
             Map.entry("EXPLAIN", EXPLAIN),
             Map.entry("PROFILE", PROFILE),
-            Map.entry("ANALYZE", ANALYZE)
+            Map.entry("ANALYZE", ANALYZE),
+            Map.entry("CHECK", CHECK),
+            Map.entry("REINDEX", REINDEX)
     );
 
     /**

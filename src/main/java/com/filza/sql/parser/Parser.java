@@ -11,6 +11,7 @@ import com.filza.sql.ast.Statement.SelectItem;
 import com.filza.sql.lexer.Lexer;
 import com.filza.sql.lexer.Token;
 import com.filza.sql.lexer.TokenType;
+import com.filza.storage.StorageLimits;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -27,10 +28,17 @@ import java.util.Objects;
 public class Parser {
 
     private final List<Token> tokens;
+    private final StorageLimits limits;
     private int current;
+    private int expressionDepth;
 
     public Parser(List<Token> tokens) {
+        this(tokens, StorageLimits.defaults());
+    }
+
+    public Parser(List<Token> tokens, StorageLimits limits) {
         this.tokens = Objects.requireNonNull(tokens, "token list must not be null");
+        this.limits = Objects.requireNonNull(limits, "limits must not be null");
         if (tokens.isEmpty()) {
             throw new IllegalArgumentException("token list must end with EOF");
         }
@@ -38,8 +46,16 @@ public class Parser {
 
     /** Convenience helper that lexes and parses all statements in {@code sql}. */
     public static List<Statement> parse(String sql) {
+        return parse(sql, StorageLimits.defaults());
+    }
+
+    /** Convenience helper that lexes and parses with explicit resource safety limits. */
+    public static List<Statement> parse(String sql, StorageLimits limits) {
+        if (sql != null && sql.length() > limits.maxQueryLength()) {
+            throw new ParseException("Query exceeds maximum allowed length (" + limits.maxQueryLength() + " chars)", null);
+        }
         List<Token> tokens = new Lexer(sql).tokenize();
-        return new Parser(tokens).parseStatements();
+        return new Parser(tokens, limits).parseStatements();
     }
 
     /** Parses one or more semicolon-separated statements. */
@@ -121,6 +137,16 @@ public class Parser {
                 advance();
                 match(TokenType.TABLE);
                 yield new Statement.AnalyzeTable(expectIdentifier("table name"));
+            }
+            case CHECK -> {
+                advance();
+                match(TokenType.DATABASE);
+                yield new Statement.CheckDatabase();
+            }
+            case REINDEX -> {
+                advance();
+                match(TokenType.TABLE);
+                yield new Statement.ReindexTable(expectIdentifier("table name"));
             }
             default -> {
                 String raw = token.getType() == TokenType.EOF ? "end of input" : token.getValue();
@@ -492,7 +518,16 @@ public class Parser {
     // ---- Expression Parsing (Precedence Climbing) ----
 
     public Expression parseExpression() {
-        return parseOr();
+        expressionDepth++;
+        if (expressionDepth > limits.maxExpressionDepth()) {
+            expressionDepth--;
+            throw new ParseException("Expression nesting depth exceeds limit (" + limits.maxExpressionDepth() + ")", peek());
+        }
+        try {
+            return parseOr();
+        } finally {
+            expressionDepth--;
+        }
     }
 
     private Expression parseOr() {
@@ -549,6 +584,9 @@ public class Parser {
             expect(TokenType.LEFT_PAREN, "(");
             List<Expression> values = new ArrayList<>();
             do {
+                if (values.size() >= limits.maxInListSize()) {
+                    throw new ParseException("IN list exceeds maximum allowed size (" + limits.maxInListSize() + ")", peek());
+                }
                 values.add(parseExpression());
             } while (match(TokenType.COMMA));
             expect(TokenType.RIGHT_PAREN, ")");

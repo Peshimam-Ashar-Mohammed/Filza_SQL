@@ -230,5 +230,32 @@ public class SlottedPage {
         if (crc.getValue() != storedCrc) {
             throw new StorageCorruptionException("CRC32 checksum mismatch in data page " + expectedPageId);
         }
+        verifyStructuralInvariants(expectedPageId);
+    }
+
+    private void verifyStructuralInvariants(int pageId) {
+        int slotCount = getSlotCount();
+        int freeStart = getFreeStart();
+        int freeEnd = getFreeEnd();
+        int expectedFreeStart = HEADER_SIZE + slotCount * SLOT_SIZE;
+        if (freeStart != expectedFreeStart) {
+            throw new StorageCorruptionException("Corrupt freeStart in page " + pageId
+                    + ": expected " + expectedFreeStart + ", found " + freeStart);
+        }
+        if (freeStart > freeEnd || freeEnd > PAGE_SIZE) {
+            throw new StorageCorruptionException("Corrupt free-space bounds in page " + pageId
+                    + ": freeStart=" + freeStart + ", freeEnd=" + freeEnd);
+        }
+        for (int i = 0; i < slotCount; i++) {
+            int offset = getSlotOffset(i);
+            int length = getSlotLength(i);
+            if (offset == 0 && length == 0) {
+                continue; // tombstoned deleted slot
+            }
+            if (offset < freeEnd || length <= 0 || offset + length > PAGE_SIZE) {
+                throw new StorageCorruptionException("Corrupt slot bounds in page " + pageId
+                        + " slot " + i + ": offset=" + offset + ", length=" + length + ", freeEnd=" + freeEnd);
+            }
+        }
     }
 }

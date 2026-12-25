@@ -13,23 +13,31 @@ import static com.filza.cli.ConsoleColors.WHITE;
  */
 public final class TableFormatter {
 
+    private static final int DEFAULT_MAX_COLUMN_WIDTH = 48;
+
     private TableFormatter() {
     }
 
     public static String format(List<String> columns, List<Object[]> rows) {
+        return format(columns, rows, DEFAULT_MAX_COLUMN_WIDTH);
+    }
+
+    public static String format(List<String> columns, List<Object[]> rows, int maxColWidth) {
         int colCount = columns.size();
+        int effectiveMax = Math.max(8, maxColWidth);
         int[] widths = new int[colCount];
         for (int i = 0; i < colCount; i++) {
-            widths[i] = columns.get(i).length();
+            widths[i] = Math.min(effectiveMax, sanitizeCell(columns.get(i)).length());
         }
         String[][] rendered = new String[rows.size()][colCount];
         for (int r = 0; r < rows.size(); r++) {
             Object[] row = rows.get(r);
             for (int c = 0; c < colCount; c++) {
-                String text = (c < row.length && row[c] != null) ? String.valueOf(row[c]) : "NULL";
-                rendered[r][c] = text;
-                if (text.length() > widths[c]) {
-                    widths[c] = text.length();
+                String raw = (c < row.length && row[c] != null) ? String.valueOf(row[c]) : "NULL";
+                String cell = truncateCell(sanitizeCell(raw), effectiveMax);
+                rendered[r][c] = cell;
+                if (cell.length() > widths[c]) {
+                    widths[c] = cell.length();
                 }
             }
         }
@@ -40,7 +48,8 @@ public final class TableFormatter {
 
         sb.append(PURPLE).append('|').append(RESET);
         for (int c = 0; c < colCount; c++) {
-            sb.append(' ').append(LAVENDER).append(padRight(columns.get(c), widths[c])).append(RESET)
+            String header = truncateCell(sanitizeCell(columns.get(c)), effectiveMax);
+            sb.append(' ').append(LAVENDER).append(padRight(header, widths[c])).append(RESET)
                     .append(' ').append(PURPLE).append('|').append(RESET);
         }
         sb.append('\n');
@@ -56,6 +65,17 @@ public final class TableFormatter {
         }
         sb.append(PURPLE).append(border).append(RESET);
         return sb.toString();
+    }
+
+    private static String sanitizeCell(String text) {
+        return text.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "  ");
+    }
+
+    private static String truncateCell(String text, int maxWidth) {
+        if (text.length() <= maxWidth) {
+            return text;
+        }
+        return text.substring(0, maxWidth - 3) + "...";
     }
 
     private static String buildBorder(int[] widths) {

@@ -137,6 +137,9 @@ public final class RecordCodec {
                 }
             };
         }
+        if (buf.hasRemaining()) {
+            throw new StorageCorruptionException("Unexpected " + buf.remaining() + " trailing byte(s) in record payload");
+        }
         return new DecodedRecord(rowId, values);
     }
 

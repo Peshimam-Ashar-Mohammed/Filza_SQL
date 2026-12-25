@@ -1,15 +1,16 @@
 package com.filza.catalog;
 
+import com.filza.storage.StorageLimits;
+import com.filza.storage.codec.BinaryIo;
+
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -32,11 +33,17 @@ public class Catalog {
     private static final short FORMAT_VERSION = 1;
 
     private final Path catalogFile;
+    private final StorageLimits limits;
     private final Map<String, DatabaseMetadata> databasesByLowerName = new LinkedHashMap<>();
     private String currentDatabase;
 
     public Catalog(Path dataDirectory) {
+        this(dataDirectory, StorageLimits.defaults());
+    }
+
+    public Catalog(Path dataDirectory, StorageLimits limits) {
         this.catalogFile = dataDirectory.resolve("catalog.fdb");
+        this.limits = limits;
     }
 
     public Path getCatalogFile() {
@@ -48,12 +55,7 @@ public class Catalog {
         if (!Files.exists(catalogFile)) {
             return;
         }
-        byte[] allBytes;
-        try {
-            allBytes = Files.readAllBytes(catalogFile);
-        } catch (IOException e) {
-            throw new CatalogException("Failed to read catalog file: " + catalogFile, e);
-        }
+        byte[] allBytes = BinaryIo.readFileBounded(catalogFile, limits.maxPayloadBytes() + 64L, "catalog file");
 
         if (allBytes.length < MAGIC.length + 2 + 4 + 4) {
             throw new CatalogException("Corrupt catalog file (truncated header): " + catalogFile);
@@ -72,7 +74,7 @@ public class Catalog {
             throw new CatalogException("Unsupported catalog format version: " + version);
         }
         int payloadLength = buf.getInt();
-        if (payloadLength < 0 || buf.remaining() != payloadLength + 4) {
+        if (payloadLength < 0 || payloadLength > limits.maxPayloadBytes() || buf.remaining() != payloadLength + 4) {
             throw new CatalogException("Corrupt catalog file (length mismatch): " + catalogFile);
         }
         byte[] payload = new byte[payloadLength];
@@ -90,8 +92,10 @@ public class Catalog {
 
     public void save() {
         try {
-            Files.createDirectories(catalogFile.getParent());
             byte[] payload = encodePayload();
+            if (payload.length > limits.maxPayloadBytes()) {
+                throw new CatalogException("Catalog payload exceeds limit: " + payload.length);
+            }
 
             CRC32 crc = new CRC32();
             crc.update(payload);
@@ -103,13 +107,7 @@ public class Catalog {
             buf.put(payload);
             buf.putInt((int) crc.getValue());
 
-            Path tempFile = catalogFile.resolveSibling(catalogFile.getFileName() + ".tmp");
-            Files.write(tempFile, buf.array());
-            try {
-                Files.move(tempFile, catalogFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tempFile, catalogFile, StandardCopyOption.REPLACE_EXISTING);
-            }
+            BinaryIo.writeAtomic(catalogFile, buf.array());
         } catch (IOException e) {
             throw new CatalogException("Failed to persist catalog file: " + catalogFile, e);
         }
@@ -168,15 +166,15 @@ public class Catalog {
             boolean hasCurrent = in.readBoolean();
             this.currentDatabase = hasCurrent ? readString(in) : null;
 
-            int dbCount = in.readInt();
+            int dbCount = BinaryIo.readBoundedCount(in, limits.maxCatalogDatabases(), "database");
             for (int d = 0; d < dbCount; d++) {
                 DatabaseMetadata db = new DatabaseMetadata(readString(in));
-                int tableCount = in.readInt();
+                int tableCount = BinaryIo.readBoundedCount(in, limits.maxTablesPerDatabase(), "table");
                 for (int t = 0; t < tableCount; t++) {
                     String tableName = readString(in);
                     long estRows = in.readLong();
                     long analyzedAt = in.readLong();
-                    int colCount = in.readInt();
+                    int colCount = BinaryIo.readBoundedCount(in, limits.maxColumnsPerTable(), "column");
                     List<ColumnMetadata> cols = new ArrayList<>(colCount);
                     for (int c = 0; c < colCount; c++) {
                         String colName = readString(in);
@@ -189,28 +187,29 @@ public class Catalog {
                         cols.add(new ColumnMetadata(colName, type, pk, unique, nullable, hasDefault, defaultVal));
                     }
                     TableMetadata table = new TableMetadata(tableName, cols);
-                    int idxCount = in.readInt();
+                    int idxCount = BinaryIo.readBoundedCount(in, limits.maxIndexesPerTable(), "index");
                     for (int i = 0; i < idxCount; i++) {
                         String idxName = readString(in);
                         String colName = readString(in);
                         boolean unique = in.readBoolean();
                         table.addIndex(new IndexMetadata(idxName, tableName, colName, unique));
                     }
-                    int statCount = in.readInt();
+                    int statCount = BinaryIo.readBoundedCount(in, limits.maxStatsPerTable(), "statistic");
                     Map<String, Long> stats = new LinkedHashMap<>();
                     for (int s = 0; s < statCount; s++) {
                         stats.put(readString(in), in.readLong());
                     }
-                    table.updateStatistics(estRows, stats, analyzedAt);
+                    table.updateStatistics(Math.max(0L, estRows), stats, analyzedAt);
                     db.addTable(table);
                 }
                 databasesByLowerName.put(db.getName().toLowerCase(Locale.ROOT), db);
             }
+            BinaryIo.verifyNoTrailingBytes(in, "catalog payload");
             if (currentDatabase != null && !databasesByLowerName.containsKey(currentDatabase.toLowerCase(Locale.ROOT))) {
                 currentDatabase = null;
             }
-        } catch (IOException e) {
-            throw new CatalogException("Corrupt catalog payload in " + catalogFile, e);
+        } catch (IOException | com.filza.storage.StorageCorruptionException e) {
+            throw new CatalogException("Corrupt catalog payload in " + catalogFile + ": " + e.getMessage(), e);
         }
     }
 
@@ -220,16 +219,8 @@ public class Catalog {
         out.write(bytes);
     }
 
-    private static String readString(DataInputStream in) throws IOException {
-        int len = in.readInt();
-        if (len < 0) {
-            throw new CatalogException("Corrupt negative string length in catalog");
-        }
-        byte[] bytes = in.readNBytes(len);
-        if (bytes.length != len) {
-            throw new CatalogException("Unexpected EOF reading string in catalog");
-        }
-        return new String(bytes, StandardCharsets.UTF_8);
+    private String readString(DataInputStream in) throws IOException {
+        return BinaryIo.readBoundedString(in, limits.maxStringBytes(), "catalog string");
     }
 
     private static void writeValue(DataOutputStream out, DataType type, Object value) throws IOException {
@@ -246,7 +237,7 @@ public class Catalog {
         }
     }
 
-    private static Object readValue(DataInputStream in, DataType type) throws IOException {
+    private Object readValue(DataInputStream in, DataType type) throws IOException {
         boolean isNull = in.readBoolean();
         if (isNull) {
             return null;

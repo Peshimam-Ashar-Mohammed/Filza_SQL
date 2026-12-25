@@ -101,6 +101,11 @@ CLOSE DATABASE;
 - [STORAGE_FORMAT.md](STORAGE_FORMAT.md) — Custom binary file format specs (`.fdb`, `.fdt`, `.fidx`, `.wal`, `.flog`)
 - [ROADMAP.md](ROADMAP.md) — Phase-by-phase completion status
 - [PROJECT_STATUS.md](PROJECT_STATUS.md) — Current build, test, and milestone tracking
+- [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) — Release acceptance gates & status
+- [RELIABILITY.md](RELIABILITY.md) — WAL protocol, locking, integrity checks & undo safety
+- [TESTING.md](TESTING.md) — Test suites & measured benchmarks
+- [LIMITATIONS.md](LIMITATIONS.md) — Honest scope & known limitations
+- [docs/PRODUCTION_AUDIT.md](docs/PRODUCTION_AUDIT.md) — Full v0.1.0 engineering audit
 - [CHANGELOG.md](CHANGELOG.md) — Change history
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Contribution guidelines
 

@@ -1,6 +1,7 @@
 package com.filza.storage;
 
 import com.filza.catalog.TableMetadata;
+import com.filza.storage.codec.BinaryIo;
 import com.filza.storage.page.TableFile;
 
 import java.io.Closeable;
@@ -35,15 +36,19 @@ public class StorageManager implements Closeable {
     }
 
     public Path getDatabaseDirectory(String dbName) {
-        return dataDirectory.resolve(sanitizeName(dbName));
+        Path candidate = dataDirectory.resolve(sanitizeName(dbName, "database"));
+        return BinaryIo.verifyContained(dataDirectory, candidate);
     }
 
     public Path getTableFilePath(String dbName, String tableName) {
-        return getDatabaseDirectory(dbName).resolve(sanitizeName(tableName) + ".fdt");
+        Path dbDir = getDatabaseDirectory(dbName);
+        return BinaryIo.verifyContained(dbDir, dbDir.resolve(sanitizeName(tableName, "table") + ".fdt"));
     }
 
     public Path getIndexFilePath(String dbName, String tableName, String indexName) {
-        return getDatabaseDirectory(dbName).resolve(sanitizeName(tableName) + "." + sanitizeName(indexName) + ".fidx");
+        Path dbDir = getDatabaseDirectory(dbName);
+        String fileName = sanitizeName(tableName, "table") + "." + sanitizeName(indexName, "index") + ".fidx";
+        return BinaryIo.verifyContained(dbDir, dbDir.resolve(fileName));
     }
 
     public void createDatabaseDirectory(String dbName) {
@@ -138,11 +143,7 @@ public class StorageManager implements Closeable {
         return dbName.toLowerCase(Locale.ROOT) + "." + tableName.toLowerCase(Locale.ROOT);
     }
 
-    private String sanitizeName(String name) {
-        // Restrict filenames to lowercase safe identifier characters while rejecting traversal
-        if (name == null || name.isBlank() || name.contains("..") || name.contains("/") || name.contains("\\")) {
-            throw new StorageException("Invalid database/table/index identifier: " + name);
-        }
-        return name.toLowerCase(Locale.ROOT);
+    private String sanitizeName(String name, String kind) {
+        return BinaryIo.validateSafeIdentifier(name, kind);
     }
 }

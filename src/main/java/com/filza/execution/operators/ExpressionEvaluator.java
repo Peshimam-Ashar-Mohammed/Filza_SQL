@@ -61,12 +61,32 @@ public final class ExpressionEvaluator {
     private static Object evaluateBinary(Expression.Binary b, RowContext ctx) {
         String op = b.operator();
         if ("AND".equals(op)) {
-            boolean left = Boolean.TRUE.equals(evaluate(b.left(), ctx));
-            return left && Boolean.TRUE.equals(evaluate(b.right(), ctx));
+            Object left = evaluate(b.left(), ctx);
+            if (Boolean.FALSE.equals(left)) {
+                return Boolean.FALSE;
+            }
+            Object right = evaluate(b.right(), ctx);
+            if (Boolean.FALSE.equals(right)) {
+                return Boolean.FALSE;
+            }
+            if (left == null || right == null) {
+                return null;
+            }
+            return Boolean.TRUE.equals(left) && Boolean.TRUE.equals(right);
         }
         if ("OR".equals(op)) {
-            boolean left = Boolean.TRUE.equals(evaluate(b.left(), ctx));
-            return left || Boolean.TRUE.equals(evaluate(b.right(), ctx));
+            Object left = evaluate(b.left(), ctx);
+            if (Boolean.TRUE.equals(left)) {
+                return Boolean.TRUE;
+            }
+            Object right = evaluate(b.right(), ctx);
+            if (Boolean.TRUE.equals(right)) {
+                return Boolean.TRUE;
+            }
+            if (left == null || right == null) {
+                return null;
+            }
+            return Boolean.FALSE;
         }
 
         Object left = evaluate(b.left(), ctx);
@@ -74,19 +94,19 @@ public final class ExpressionEvaluator {
 
         if ("LIKE".equals(op) || "NOT LIKE".equals(op)) {
             if (left == null || right == null) {
-                return false;
+                return null;
             }
             boolean match = matchesLike(left.toString(), right.toString());
             return "LIKE".equals(op) ? match : !match;
         }
 
         return switch (op) {
-            case "=" -> left != null && right != null && DataType.compareValues(left, right) == 0;
-            case "!=" -> left != null && right != null && DataType.compareValues(left, right) != 0;
-            case "<" -> left != null && right != null && DataType.compareValues(left, right) < 0;
-            case "<=" -> left != null && right != null && DataType.compareValues(left, right) <= 0;
-            case ">" -> left != null && right != null && DataType.compareValues(left, right) > 0;
-            case ">=" -> left != null && right != null && DataType.compareValues(left, right) >= 0;
+            case "=" -> (left == null || right == null) ? null : DataType.compareValues(left, right) == 0;
+            case "!=" -> (left == null || right == null) ? null : DataType.compareValues(left, right) != 0;
+            case "<" -> (left == null || right == null) ? null : DataType.compareValues(left, right) < 0;
+            case "<=" -> (left == null || right == null) ? null : DataType.compareValues(left, right) <= 0;
+            case ">" -> (left == null || right == null) ? null : DataType.compareValues(left, right) > 0;
+            case ">=" -> (left == null || right == null) ? null : DataType.compareValues(left, right) >= 0;
             case "+", "-", "*", "/", "%" -> evaluateArithmetic(op, left, right);
             default -> throw new ExecutionException("Unsupported binary operator: " + op);
         };
@@ -117,20 +137,26 @@ public final class ExpressionEvaluator {
         }
         long a = ln.longValue();
         long b = rn.longValue();
-        long res = switch (op) {
-            case "+" -> a + b;
-            case "-" -> a - b;
-            case "*" -> a * b;
-            case "/" -> {
-                if (b == 0L) throw new ExecutionException("Division by zero");
-                yield a / b;
-            }
-            case "%" -> {
-                if (b == 0L) throw new ExecutionException("Modulo by zero");
-                yield a % b;
-            }
-            default -> throw new ExecutionException("Unsupported operator: " + op);
-        };
+        long res;
+        try {
+            res = switch (op) {
+                case "+" -> Math.addExact(a, b);
+                case "-" -> Math.subtractExact(a, b);
+                case "*" -> Math.multiplyExact(a, b);
+                case "/" -> {
+                    if (b == 0L) throw new ExecutionException("Division by zero");
+                    if (a == Long.MIN_VALUE && b == -1L) throw new ExecutionException("Integer overflow in division");
+                    yield a / b;
+                }
+                case "%" -> {
+                    if (b == 0L) throw new ExecutionException("Modulo by zero");
+                    yield a % b;
+                }
+                default -> throw new ExecutionException("Unsupported operator: " + op);
+            };
+        } catch (ArithmeticException e) {
+            throw new ExecutionException("Integer overflow in expression: " + a + " " + op + " " + b);
+        }
         if (left instanceof Integer && right instanceof Integer && res >= Integer.MIN_VALUE && res <= Integer.MAX_VALUE) {
             return (int) res;
         }
@@ -187,8 +213,15 @@ public final class ExpressionEvaluator {
                 requireArgCount(name, args, 1);
                 Object v = evaluate(args.get(0), ctx);
                 if (v == null) yield null;
-                if (v instanceof Integer i) yield Math.abs(i);
-                if (v instanceof Long l) yield Math.abs(l);
+                if (v instanceof Integer i) {
+                    yield i == Integer.MIN_VALUE ? -((long) i) : Math.abs(i);
+                }
+                if (v instanceof Long l) {
+                    if (l == Long.MIN_VALUE) {
+                        throw new ExecutionException("Integer overflow in ABS(" + l + ")");
+                    }
+                    yield Math.abs(l);
+                }
                 if (v instanceof Double d) yield Math.abs(d);
                 throw new ExecutionException("ABS requires a numeric argument");
             }
@@ -206,7 +239,9 @@ public final class ExpressionEvaluator {
         StringBuilder regex = new StringBuilder("^");
         for (int i = 0; i < sqlPattern.length(); i++) {
             char c = sqlPattern.charAt(i);
-            if (c == '%') {
+            if (c == '\\' && i + 1 < sqlPattern.length()) {
+                regex.append(Pattern.quote(String.valueOf(sqlPattern.charAt(++i))));
+            } else if (c == '%') {
                 regex.append(".*");
             } else if (c == '_') {
                 regex.append(".");

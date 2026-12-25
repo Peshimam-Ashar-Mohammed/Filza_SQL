@@ -16,6 +16,8 @@ import com.filza.planner.QueryPlan;
 import com.filza.semantic.SemanticAnalyzer;
 import com.filza.sql.ast.Expression;
 import com.filza.sql.ast.Statement;
+import com.filza.storage.IntegrityChecker;
+import com.filza.storage.StorageLimits;
 import com.filza.storage.StorageManager;
 import com.filza.storage.codec.RecordCodec;
 import com.filza.storage.index.BPlusTree;
@@ -52,6 +54,7 @@ public class QueryExecutor {
     private final IndexManager indexManager;
     private final TransactionManager transactionManager;
     private final HistoryManager historyManager;
+    private final StorageLimits limits;
     private final SemanticAnalyzer semanticAnalyzer;
     private final QueryOptimizer optimizer;
 
@@ -62,11 +65,23 @@ public class QueryExecutor {
             TransactionManager transactionManager,
             HistoryManager historyManager
     ) {
+        this(catalog, storageManager, indexManager, transactionManager, historyManager, StorageLimits.defaults());
+    }
+
+    public QueryExecutor(
+            Catalog catalog,
+            StorageManager storageManager,
+            IndexManager indexManager,
+            TransactionManager transactionManager,
+            HistoryManager historyManager,
+            StorageLimits limits
+    ) {
         this.catalog = catalog;
         this.storageManager = storageManager;
         this.indexManager = indexManager;
         this.transactionManager = transactionManager;
         this.historyManager = historyManager;
+        this.limits = limits;
         this.semanticAnalyzer = new SemanticAnalyzer(catalog);
         this.optimizer = new QueryOptimizer();
     }
@@ -103,6 +118,8 @@ public class QueryExecutor {
             case Statement.Explain e -> executeExplain(e, startNanos);
             case Statement.Profile p -> executeProfile(p, rawSql, startNanos);
             case Statement.AnalyzeTable at -> executeAnalyze(at, startNanos);
+            case Statement.CheckDatabase ignored -> executeCheckDatabase(startNanos);
+            case Statement.ReindexTable rt -> executeReindex(rt, startNanos);
         };
     }
 
@@ -271,50 +288,72 @@ public class QueryExecutor {
         List<ColumnMetadata> schemaCols = table.getColumns();
         List<WalRecord> changes = new ArrayList<>();
 
-        for (List<Expression> exprRow : ins.rows()) {
-            Object[] values = new Object[schemaCols.size()];
-            boolean[] provided = new boolean[schemaCols.size()];
+        // True WAL-before-data ordering for auto-commit and explicit transactions
+        boolean autoTx = !transactionManager.hasActiveTransaction();
+        long txId = autoTx ? transactionManager.beginAutoTx() : transactionManager.getActiveTransaction().getTxId();
+        boolean committed = false;
+        try {
+            if (ins.rows().size() > limits.maxInsertBatchRows()) {
+                throw new ExecutionException("INSERT batch exceeds maximum allowed rows (" + limits.maxInsertBatchRows() + ")");
+            }
+            for (List<Expression> exprRow : ins.rows()) {
+                Object[] values = new Object[schemaCols.size()];
+                boolean[] provided = new boolean[schemaCols.size()];
 
-            if (ins.columns().isEmpty()) {
+                if (ins.columns().isEmpty()) {
+                    for (int i = 0; i < schemaCols.size(); i++) {
+                        Object rawVal = ExpressionEvaluator.evaluate(exprRow.get(i), new RowContext());
+                        values[i] = schemaCols.get(i).type().coerce(rawVal, schemaCols.get(i).name());
+                        provided[i] = true;
+                    }
+                } else {
+                    for (int i = 0; i < ins.columns().size(); i++) {
+                        int colIdx = table.requireColumnIndex(ins.columns().get(i));
+                        Object rawVal = ExpressionEvaluator.evaluate(exprRow.get(i), new RowContext());
+                        values[colIdx] = schemaCols.get(colIdx).type().coerce(rawVal, schemaCols.get(colIdx).name());
+                        provided[colIdx] = true;
+                    }
+                }
+
+                // Apply defaults and enforce NOT NULL
                 for (int i = 0; i < schemaCols.size(); i++) {
-                    Object rawVal = ExpressionEvaluator.evaluate(exprRow.get(i), new RowContext());
-                    values[i] = schemaCols.get(i).type().coerce(rawVal, schemaCols.get(i).name());
-                    provided[i] = true;
+                    ColumnMetadata col = schemaCols.get(i);
+                    if (!provided[i] && col.hasDefault()) {
+                        values[i] = col.defaultValue();
+                    }
+                    if (values[i] == null && !col.nullable()) {
+                        throw new ExecutionException("Column '" + col.name() + "' cannot be NULL");
+                    }
                 }
-            } else {
-                for (int i = 0; i < ins.columns().size(); i++) {
-                    int colIdx = table.requireColumnIndex(ins.columns().get(i));
-                    Object rawVal = ExpressionEvaluator.evaluate(exprRow.get(i), new RowContext());
-                    values[colIdx] = schemaCols.get(colIdx).type().coerce(rawVal, schemaCols.get(colIdx).name());
-                    provided[colIdx] = true;
+
+                // Validate UNIQUE / PRIMARY KEY constraints via B+ tree indexes
+                indexManager.checkUniqueConstraints(db.getName(), table, values, null);
+
+                long rowId = tf.getNextRowId();
+                byte[] afterBytes = RecordCodec.encode(table, rowId, values);
+                if (afterBytes.length > limits.maxRecordBytes()) {
+                    throw new ExecutionException("Record size (" + afterBytes.length + " bytes) exceeds maximum allowed (" + limits.maxRecordBytes() + " bytes)");
                 }
+                // Log to WAL FIRST before modifying table/index files
+                WalRecord rec = transactionManager.logMutation(
+                        txId, WalRecord.OpType.INSERT, db.getName(), table.getName(), rowId, null, afterBytes);
+                changes.add(rec);
+
+                StoredRecord inserted = tf.insertWithRowId(rowId, values);
+                indexManager.onInsert(db.getName(), table, inserted.getRowId(), values);
+                transactionManager.checkCrashPoint(TransactionManager.CrashPoint.AFTER_DATA_WRITE);
             }
 
-            // Apply defaults and enforce NOT NULL
-            for (int i = 0; i < schemaCols.size(); i++) {
-                ColumnMetadata col = schemaCols.get(i);
-                if (!provided[i] && col.hasDefault()) {
-                    values[i] = col.defaultValue();
-                }
-                if (values[i] == null && !col.nullable()) {
-                    throw new ExecutionException("Column '" + col.name() + "' cannot be NULL");
-                }
+            if (autoTx) {
+                transactionManager.commitAutoTx(txId);
+                committed = true;
+                historyManager.record("INSERT", db.getName(), table.getName(), summarizeSql(rawSql, "INSERT INTO " + table.getName()), changes);
             }
-
-            // Validate UNIQUE / PRIMARY KEY constraints via B+ tree indexes
-            indexManager.checkUniqueConstraints(db.getName(), table, values, null);
-
-            StoredRecord inserted = tf.insert(values);
-            indexManager.onInsert(db.getName(), table, inserted.getRowId(), values);
-            byte[] afterBytes = RecordCodec.encode(table, inserted.getRowId(), values);
-            WalRecord rec = transactionManager.recordMutation(
-                    WalRecord.OpType.INSERT, db.getName(), table.getName(), inserted.getRowId(), null, afterBytes);
-            changes.add(rec);
-        }
-
-        if (!transactionManager.hasActiveTransaction()) {
-            tf.flush();
-            historyManager.record("INSERT", db.getName(), table.getName(), summarizeSql(rawSql, "INSERT INTO " + table.getName()), changes);
+        } catch (RuntimeException e) {
+            if (autoTx && !committed && !(e instanceof TransactionManager.SimulatedCrashException)) {
+                transactionManager.abortAutoTx(txId, changes);
+            }
+            throw e;
         }
 
         return QueryResult.dml(changes.size() + " row(s) inserted into '" + table.getName() + "'.",
@@ -333,8 +372,8 @@ public class QueryExecutor {
         long pagesBefore = storageManager.getTotalPagesRead();
         QueryPlan plan = optimizer.planSelect(baseTable, sel);
 
-        ScanResult scan = scanWithOptionalIndex(db.getName(), baseTable, baseFile, sel.where());
         String baseAlias = sel.tableAlias() != null ? sel.tableAlias() : baseTable.getName();
+        ScanResult scan = scanWithOptionalIndex(db.getName(), baseTable, baseAlias, baseFile, sel.where());
         List<RowContext> initialRows = new ArrayList<>(scan.records().size());
         for (StoredRecord rec : scan.records()) {
             RowContext ctx = new RowContext();
@@ -350,7 +389,7 @@ public class QueryExecutor {
             joinTables.put(jTable.getName().toLowerCase(Locale.ROOT), new SelectOperator.TableRows(jTable, jRows));
         }
 
-        SelectOperator.SelectOutput output = SelectOperator.execute(sel, initialRows, joinTables, optimizer);
+        SelectOperator.SelectOutput output = SelectOperator.execute(sel, baseTable, baseAlias, initialRows, joinTables, optimizer);
         long pagesRead = storageManager.getTotalPagesRead() - pagesBefore;
         return QueryResult.table(output.columns(), output.rows(), output.rows().size() + " row(s) returned.",
                 elapsed(start), pagesRead, scan.records().size(), scan.usedIndex(), plan);
@@ -362,41 +401,58 @@ public class QueryExecutor {
         TableFile tf = storageManager.openTable(db.getName(), table);
         long pagesBefore = tf.getPagesRead();
 
-        ScanResult scan = scanWithOptionalIndex(db.getName(), table, tf, upd.where());
+        ScanResult scan = scanWithOptionalIndex(db.getName(), table, table.getName(), tf, upd.where());
         List<StoredRecord> matched = filterRecords(table, scan.records(), upd.where());
         List<WalRecord> changes = new ArrayList<>();
 
-        for (StoredRecord rec : matched) {
-            Object[] oldVals = rec.getValues();
-            Object[] newVals = oldVals.clone();
-            RowContext ctx = new RowContext();
-            ctx.addTableRow(table.getName(), table, oldVals);
+        boolean autoTx = !transactionManager.hasActiveTransaction() && !matched.isEmpty();
+        long txId = autoTx ? transactionManager.beginAutoTx()
+                : (transactionManager.hasActiveTransaction() ? transactionManager.getActiveTransaction().getTxId() : 0L);
+        boolean committed = false;
+        try {
+            for (StoredRecord rec : matched) {
+                Object[] oldVals = rec.getValues();
+                Object[] newVals = oldVals.clone();
+                RowContext ctx = new RowContext();
+                ctx.addTableRow(table.getName(), table, oldVals);
 
-            for (Statement.Assignment assign : upd.assignments()) {
-                int colIdx = table.requireColumnIndex(assign.columnName());
-                ColumnMetadata col = table.getColumns().get(colIdx);
-                Object evaluated = ExpressionEvaluator.evaluate(assign.value(), ctx);
-                Object coerced = col.type().coerce(evaluated, col.name());
-                if (coerced == null && !col.nullable()) {
-                    throw new ExecutionException("Column '" + col.name() + "' cannot be NULL");
+                for (Statement.Assignment assign : upd.assignments()) {
+                    int colIdx = table.requireColumnIndex(assign.columnName());
+                    ColumnMetadata col = table.getColumns().get(colIdx);
+                    Object evaluated = ExpressionEvaluator.evaluate(assign.value(), ctx);
+                    Object coerced = col.type().coerce(evaluated, col.name());
+                    if (coerced == null && !col.nullable()) {
+                        throw new ExecutionException("Column '" + col.name() + "' cannot be NULL");
+                    }
+                    newVals[colIdx] = coerced;
                 }
-                newVals[colIdx] = coerced;
+
+                indexManager.checkUniqueConstraints(db.getName(), table, newVals, rec.getRowId());
+
+                byte[] beforeBytes = RecordCodec.encode(table, rec.getRowId(), oldVals);
+                byte[] afterBytes = RecordCodec.encode(table, rec.getRowId(), newVals);
+                if (afterBytes.length > limits.maxRecordBytes()) {
+                    throw new ExecutionException("Updated record size (" + afterBytes.length + " bytes) exceeds maximum allowed (" + limits.maxRecordBytes() + " bytes)");
+                }
+                WalRecord walRec = transactionManager.logMutation(
+                        txId, WalRecord.OpType.UPDATE, db.getName(), table.getName(), rec.getRowId(), beforeBytes, afterBytes);
+                changes.add(walRec);
+
+                tf.update(rec.getRecordId(), rec.getRowId(), newVals);
+                indexManager.onUpdate(db.getName(), table, rec.getRowId(), oldVals, newVals);
+                transactionManager.checkCrashPoint(TransactionManager.CrashPoint.AFTER_DATA_WRITE);
             }
 
-            indexManager.checkUniqueConstraints(db.getName(), table, newVals, rec.getRowId());
-
-            byte[] beforeBytes = RecordCodec.encode(table, rec.getRowId(), oldVals);
-            byte[] afterBytes = RecordCodec.encode(table, rec.getRowId(), newVals);
-            tf.update(rec.getRecordId(), rec.getRowId(), newVals);
-            indexManager.onUpdate(db.getName(), table, rec.getRowId(), oldVals, newVals);
-            WalRecord walRec = transactionManager.recordMutation(
-                    WalRecord.OpType.UPDATE, db.getName(), table.getName(), rec.getRowId(), beforeBytes, afterBytes);
-            changes.add(walRec);
-        }
-
-        if (!changes.isEmpty() && !transactionManager.hasActiveTransaction()) {
-            tf.flush();
-            historyManager.record("UPDATE", db.getName(), table.getName(), summarizeSql(rawSql, "UPDATE " + table.getName()), changes);
+            if (autoTx) {
+                transactionManager.commitAutoTx(txId);
+                committed = true;
+                historyManager.record("UPDATE", db.getName(), table.getName(), summarizeSql(rawSql, "UPDATE " + table.getName()), changes);
+            }
+        } catch (RuntimeException e) {
+            if (autoTx && !committed && !(e instanceof TransactionManager.SimulatedCrashException)) {
+                transactionManager.abortAutoTx(txId, changes);
+            }
+            throw e;
         }
 
         long pagesRead = tf.getPagesRead() - pagesBefore;
@@ -410,22 +466,36 @@ public class QueryExecutor {
         TableFile tf = storageManager.openTable(db.getName(), table);
         long pagesBefore = tf.getPagesRead();
 
-        ScanResult scan = scanWithOptionalIndex(db.getName(), table, tf, del.where());
+        ScanResult scan = scanWithOptionalIndex(db.getName(), table, table.getName(), tf, del.where());
         List<StoredRecord> matched = filterRecords(table, scan.records(), del.where());
         List<WalRecord> changes = new ArrayList<>();
 
-        for (StoredRecord rec : matched) {
-            byte[] beforeBytes = RecordCodec.encode(table, rec.getRowId(), rec.getValues());
-            tf.delete(rec.getRecordId());
-            indexManager.onDelete(db.getName(), table, rec.getRowId(), rec.getValues());
-            WalRecord walRec = transactionManager.recordMutation(
-                    WalRecord.OpType.DELETE, db.getName(), table.getName(), rec.getRowId(), beforeBytes, null);
-            changes.add(walRec);
-        }
+        boolean autoTx = !transactionManager.hasActiveTransaction() && !matched.isEmpty();
+        long txId = autoTx ? transactionManager.beginAutoTx()
+                : (transactionManager.hasActiveTransaction() ? transactionManager.getActiveTransaction().getTxId() : 0L);
+        boolean committed = false;
+        try {
+            for (StoredRecord rec : matched) {
+                byte[] beforeBytes = RecordCodec.encode(table, rec.getRowId(), rec.getValues());
+                WalRecord walRec = transactionManager.logMutation(
+                        txId, WalRecord.OpType.DELETE, db.getName(), table.getName(), rec.getRowId(), beforeBytes, null);
+                changes.add(walRec);
 
-        if (!changes.isEmpty() && !transactionManager.hasActiveTransaction()) {
-            tf.flush();
-            historyManager.record("DELETE", db.getName(), table.getName(), summarizeSql(rawSql, "DELETE FROM " + table.getName()), changes);
+                tf.delete(rec.getRecordId());
+                indexManager.onDelete(db.getName(), table, rec.getRowId(), rec.getValues());
+                transactionManager.checkCrashPoint(TransactionManager.CrashPoint.AFTER_DATA_WRITE);
+            }
+
+            if (autoTx) {
+                transactionManager.commitAutoTx(txId);
+                committed = true;
+                historyManager.record("DELETE", db.getName(), table.getName(), summarizeSql(rawSql, "DELETE FROM " + table.getName()), changes);
+            }
+        } catch (RuntimeException e) {
+            if (autoTx && !committed && !(e instanceof TransactionManager.SimulatedCrashException)) {
+                transactionManager.abortAutoTx(txId, changes);
+            }
+            throw e;
         }
 
         long pagesRead = tf.getPagesRead() - pagesBefore;
@@ -465,7 +535,7 @@ public class QueryExecutor {
         if (target instanceof Statement.Delete del) {
             TableMetadata table = db.requireTable(del.tableName());
             TableFile tf = storageManager.openTable(db.getName(), table);
-            ScanResult scan = scanWithOptionalIndex(db.getName(), table, tf, del.where());
+            ScanResult scan = scanWithOptionalIndex(db.getName(), table, table.getName(), tf, del.where());
             List<StoredRecord> matched = filterRecords(table, scan.records(), del.where());
             List<String> cols = table.getColumns().stream().map(ColumnMetadata::name).toList();
             List<Object[]> rows = matched.stream().map(StoredRecord::getValues).toList();
@@ -476,7 +546,7 @@ public class QueryExecutor {
         if (target instanceof Statement.Update upd) {
             TableMetadata table = db.requireTable(upd.tableName());
             TableFile tf = storageManager.openTable(db.getName(), table);
-            ScanResult scan = scanWithOptionalIndex(db.getName(), table, tf, upd.where());
+            ScanResult scan = scanWithOptionalIndex(db.getName(), table, table.getName(), tf, upd.where());
             List<StoredRecord> matched = filterRecords(table, scan.records(), upd.where());
             List<String> cols = table.getColumns().stream().map(ColumnMetadata::name).toList();
             List<Object[]> rows = matched.stream().map(StoredRecord::getValues).toList();
@@ -524,30 +594,89 @@ public class QueryExecutor {
             }
         }
 
+        // Pre-flight conflict detection: refuse to silently overwrite newer conflicting changes
         List<WalRecord> changes = entry.getChanges();
+        precheckUndoConflicts(changes);
+
+        long txId = transactionManager.beginAutoTx();
+        List<WalRecord> compensating = new ArrayList<>();
         int reverted = 0;
         for (int i = changes.size() - 1; i >= 0; i--) {
             WalRecord orig = changes.get(i);
+            WalRecord.OpType clrOp = switch (orig.opType()) {
+                case INSERT -> WalRecord.OpType.DELETE;
+                case DELETE -> WalRecord.OpType.INSERT;
+                case UPDATE -> WalRecord.OpType.UPDATE;
+                default -> null;
+            };
+            if (clrOp != null) {
+                compensating.add(transactionManager.logMutation(
+                        txId, clrOp, orig.dbName(), orig.tableName(), orig.rowId(),
+                        orig.afterImage(), orig.beforeImage()));
+            }
             if (transactionManager.undoRecord(orig)) {
-                // Record compensating WAL entry so future crash recovery preserves the undo
-                WalRecord.OpType clrOp = switch (orig.opType()) {
-                    case INSERT -> WalRecord.OpType.DELETE;
-                    case DELETE -> WalRecord.OpType.INSERT;
-                    case UPDATE -> WalRecord.OpType.UPDATE;
-                    default -> null;
-                };
-                if (clrOp != null) {
-                    transactionManager.recordMutation(clrOp, orig.dbName(), orig.tableName(), orig.rowId(),
-                            orig.afterImage(), orig.beforeImage());
-                }
                 reverted++;
             }
         }
-        storageManager.flushAll();
-        indexManager.flushAll();
+        transactionManager.commitAutoTx(txId);
         historyManager.markUndone(entry);
         return QueryResult.dml("Undid operation #" + entry.getOperationId() + " (" + entry.getOperationType()
                 + "): " + reverted + " row change(s) reverted.", reverted, elapsed(start), 0, 0, false);
+    }
+
+    private void precheckUndoConflicts(List<WalRecord> changes) {
+        for (int i = changes.size() - 1; i >= 0; i--) {
+            WalRecord r = changes.get(i);
+            DatabaseMetadata db = catalog.findDatabase(r.dbName())
+                    .orElseThrow(() -> new ExecutionException("Cannot UNDO: database '" + r.dbName() + "' no longer exists."));
+            TableMetadata table = db.findTable(r.tableName())
+                    .orElseThrow(() -> new ExecutionException("Cannot UNDO: table '" + r.dbName() + "." + r.tableName() + "' no longer exists."));
+            TableFile tf = storageManager.openTable(db.getName(), table);
+
+            switch (r.opType()) {
+                case INSERT -> {
+                    Optional<StoredRecord> current = tf.findByRowId(r.rowId());
+                    if (current.isEmpty()) {
+                        throw new ExecutionException("Cannot UNDO INSERT: rowId " + r.rowId()
+                                + " in '" + table.getName() + "' was already deleted or modified by a later operation.");
+                    }
+                    byte[] currentBytes = RecordCodec.encode(table, r.rowId(), current.get().getValues());
+                    if (r.afterImage().length > 0 && !java.util.Arrays.equals(currentBytes, r.afterImage())) {
+                        throw new ExecutionException("Cannot UNDO INSERT: rowId " + r.rowId()
+                                + " in '" + table.getName() + "' was modified by a newer operation.");
+                    }
+                }
+                case UPDATE -> {
+                    Optional<StoredRecord> current = tf.findByRowId(r.rowId());
+                    if (current.isEmpty()) {
+                        throw new ExecutionException("Cannot UNDO UPDATE: rowId " + r.rowId()
+                                + " in '" + table.getName() + "' no longer exists.");
+                    }
+                    byte[] currentBytes = RecordCodec.encode(table, r.rowId(), current.get().getValues());
+                    if (r.afterImage().length > 0 && !java.util.Arrays.equals(currentBytes, r.afterImage())) {
+                        throw new ExecutionException("Cannot UNDO UPDATE: rowId " + r.rowId()
+                                + " in '" + table.getName() + "' was modified by a newer operation. Undo the newer operation first.");
+                    }
+                    if (r.beforeImage().length > 0) {
+                        Object[] oldVals = RecordCodec.decode(table, r.beforeImage()).values();
+                        indexManager.checkUniqueConstraints(db.getName(), table, oldVals, r.rowId());
+                    }
+                }
+                case DELETE -> {
+                    if (tf.findByRowId(r.rowId()).isPresent()) {
+                        throw new ExecutionException("Cannot UNDO DELETE: rowId " + r.rowId()
+                                + " already exists in '" + table.getName() + "'.");
+                    }
+                    if (r.beforeImage().length > 0) {
+                        Object[] oldVals = RecordCodec.decode(table, r.beforeImage()).values();
+                        indexManager.checkUniqueConstraints(db.getName(), table, oldVals, null);
+                    }
+                }
+                default -> {
+                    // non-mutation record
+                }
+            }
+        }
     }
 
     // ---- Diagnostics & Optimizer ----
@@ -608,13 +737,43 @@ public class QueryExecutor {
                 elapsed(start), tf.getPageCount(), allRows.size(), false, null);
     }
 
+    private QueryResult executeCheckDatabase(long start) {
+        IntegrityChecker.IntegrityReport report = IntegrityChecker.check(catalog, storageManager, limits);
+        List<Object[]> rows = new ArrayList<>();
+        if (report.isHealthy()) {
+            rows.add(new Object[]{"DATABASE", "OK", report.databasesChecked() + " db(s), "
+                    + report.tablesChecked() + " table(s), " + report.indexesChecked() + " index(es) verified."});
+        } else {
+            for (IntegrityChecker.Issue issue : report.issues()) {
+                rows.add(new Object[]{issue.scope(), issue.severity(), issue.message()});
+            }
+        }
+        String msg = report.isHealthy()
+                ? "Integrity check PASSED (read-only)."
+                : "Integrity check FAILED: " + report.issues().size() + " issue(s) found (read-only; no data modified).";
+        return QueryResult.table(List.of("Scope", "Status", "Details"), rows, msg,
+                elapsed(start), 0, 0, false, null);
+    }
+
+    private QueryResult executeReindex(Statement.ReindexTable rt, long start) {
+        DatabaseMetadata db = catalog.requireCurrentDatabase();
+        TableMetadata table = db.requireTable(rt.tableName());
+        int rebuilt = 0;
+        for (IndexMetadata idx : table.getIndexes()) {
+            indexManager.buildAndSave(db.getName(), table, idx);
+            rebuilt++;
+        }
+        return QueryResult.dml("Rebuilt " + rebuilt + " index(es) on table '" + table.getName() + "'.",
+                rebuilt, elapsed(start), 0, 0, false);
+    }
+
     // ---- Internal Helpers ----
 
     private record ScanResult(List<StoredRecord> records, boolean usedIndex) {
     }
 
-    private ScanResult scanWithOptionalIndex(String dbName, TableMetadata table, TableFile tf, Expression where) {
-        Optional<QueryOptimizer.IndexLookup> lookupOpt = optimizer.findIndexLookup(table, where);
+    private ScanResult scanWithOptionalIndex(String dbName, TableMetadata table, String tableAlias, TableFile tf, Expression where) {
+        Optional<QueryOptimizer.IndexLookup> lookupOpt = optimizer.findIndexLookup(table, tableAlias, where);
         if (lookupOpt.isPresent()) {
             QueryOptimizer.IndexLookup lookup = lookupOpt.get();
             BPlusTree tree = indexManager.getOrOpen(dbName, table, lookup.index());

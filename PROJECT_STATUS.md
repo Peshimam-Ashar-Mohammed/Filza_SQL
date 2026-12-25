@@ -1,6 +1,6 @@
 # FilzaDB Project Status
 
-- **Current Phase:** Phases 1–13 Complete (`v0.1.0`)
+- **Current Phase:** Production Hardening Complete (`v0.1.0` hardened single-writer release)
 - **Version:** `0.1.0`
 - **Language:** Java 21 / Maven / JUnit 5
 
@@ -16,15 +16,14 @@
 - [x] Phase 9 — Transactions, WAL (`filza.wal`) & Crash Recovery
 - [x] Phase 10 — Persistent History (`history.flog`), `PREVIEW`, `SHOW HISTORY`, `UNDO`
 - [x] Phase 11 — Query Planner, Optimizer (`SeqScan` / `IndexScan`), `EXPLAIN`, `PROFILE`, `ANALYZE TABLE`
-- [x] Phase 12 — Polished Interactive CLI (multi-line `;`, DB/`[TX]` prompt, ASCII table formatter)
-- [x] Phase 13 — Integration, Persistence, Corruption, Recovery & Large-Dataset Tests + Documentation
-- [x] Native FSQL Language Redesign (`MAKE`, `OPEN`, `CLOSE`, `REMOVE`, `ADD TO`, `FIND ... IN`, `SORT BY`, `CHANGE`, `INSPECT`, `COUNT`), smart error suggestions, `GUIDE`, `EXAMPLES`, topic `HELP`, `QUICKSTART.md`
-
-## Known Limitations
-- Single-writer local engine (`READ COMMITTED` rollback/recovery; no MVCC or TCP server).
-- DDL statements are not row-undoable.
-- Joins use nested-loop execution.
-- `PREVIEW` supports `DELETE`/`REMOVE` and `UPDATE`/`CHANGE`.
+- [x] Phase 12 — Polished Interactive CLI (multi-line `;`, DB/`[TX]` prompt, ASCII table formatter, `GUIDE`, `EXAMPLES`, `SYNTAXES`, `DATE`, `Ctrl+C`/`Ctrl+Z`/`CANCEL`)
+- [x] Phase 13 — Reliability Tests & Documentation
+- [x] Native FSQL Language Redesign (`MAKE`, `OPEN`, `CLOSE`, `REMOVE`, `ADD TO`, `FIND ... IN`, `SORT BY`, `CHANGE`, `INSPECT`, `COUNT`)
+- [x] Production Hardening (bounded binary validation, atomic fsync, exclusive `DatabaseLock`, true WAL-before-data ordering, crash-injection recovery tests, `CHECK DATABASE;`, `REINDEX <table>;`, 3-valued `NULL` & checked overflow, ambiguous JOIN column detection, empty-left `RIGHT JOIN`, optimizer table qualifiers, conflict-safe `UNDO`, dirty-index batching **38.7× faster bulk inserts**, quote/comment-aware multiline terminator, wide table truncation)
 
 ## Latest Verification
-- `mvn clean package` running across 8 test classes (31 tests).
+- `build.bat --no-pause` (`mvn clean package`): **BUILD SUCCESS** (**46 tests run, 0 failures, 0 errors, 0 skipped**)
+- Measured 1,000-row benchmark: bulk insert **`56.43 ms`** (down from `2186.03 ms`), seq scan `5.11 ms`, PK index lookup **`0.41 ms`**, `CHECK DATABASE;` `4.23 ms`.
+
+## Known Limitations
+See [LIMITATIONS.md](LIMITATIONS.md) for full details (single-writer local embedded engine, no MVCC/network server, DDL not row-undoable, nested-loop joins).

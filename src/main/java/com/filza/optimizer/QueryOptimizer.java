@@ -43,30 +43,41 @@ public class QueryOptimizer {
     }
 
     public Optional<IndexLookup> findIndexLookup(TableMetadata table, Expression where) {
+        return findIndexLookup(table, table.getName(), where);
+    }
+
+    public Optional<IndexLookup> findIndexLookup(TableMetadata table, String tableAlias, Expression where) {
         if (where == null || table.getIndexes().isEmpty()) {
             return Optional.empty();
         }
-        return matchPredicate(table, where);
+        return matchPredicate(table, tableAlias, where);
     }
 
-    private Optional<IndexLookup> matchPredicate(TableMetadata table, Expression expr) {
+    private Optional<IndexLookup> matchPredicate(TableMetadata table, String tableAlias, Expression expr) {
         if (expr instanceof Expression.Binary b) {
             if ("AND".equals(b.operator())) {
-                Optional<IndexLookup> left = matchPredicate(table, b.left());
+                Optional<IndexLookup> left = matchPredicate(table, tableAlias, b.left());
                 if (left.isPresent()) {
                     return left;
                 }
-                return matchPredicate(table, b.right());
+                return matchPredicate(table, tableAlias, b.right());
             }
             if (b.left() instanceof Expression.ColumnRef colRef && b.right() instanceof Expression.Literal lit && lit.value() != null) {
-                return lookupForComparison(table, colRef.column(), b.operator(), lit.value());
+                if (matchesTargetTable(colRef, table, tableAlias)) {
+                    return lookupForComparison(table, colRef.column(), b.operator(), lit.value());
+                }
+                return Optional.empty();
             }
             if (b.right() instanceof Expression.ColumnRef colRef && b.left() instanceof Expression.Literal lit && lit.value() != null) {
-                return lookupForComparison(table, colRef.column(), flipOperator(b.operator()), lit.value());
+                if (matchesTargetTable(colRef, table, tableAlias)) {
+                    return lookupForComparison(table, colRef.column(), flipOperator(b.operator()), lit.value());
+                }
+                return Optional.empty();
             }
         }
         if (expr instanceof Expression.Between bw && !bw.negated()
                 && bw.operand() instanceof Expression.ColumnRef colRef
+                && matchesTargetTable(colRef, table, tableAlias)
                 && bw.low() instanceof Expression.Literal lowLit && lowLit.value() != null
                 && bw.high() instanceof Expression.Literal highLit && highLit.value() != null) {
             Optional<IndexMetadata> idx = table.findIndexForColumn(colRef.column());
@@ -75,6 +86,14 @@ public class QueryOptimizer {
             }
         }
         return Optional.empty();
+    }
+
+    private boolean matchesTargetTable(Expression.ColumnRef ref, TableMetadata table, String tableAlias) {
+        if (ref.table() == null) {
+            return true;
+        }
+        return ref.table().equalsIgnoreCase(table.getName())
+                || (tableAlias != null && ref.table().equalsIgnoreCase(tableAlias));
     }
 
     private Optional<IndexLookup> lookupForComparison(TableMetadata table, String colName, String op, Object value) {
@@ -104,7 +123,7 @@ public class QueryOptimizer {
 
     public QueryPlan planSelect(TableMetadata table, Statement.Select sel) {
         long estRows = Math.max(1L, table.getEstimatedRowCount());
-        Optional<IndexLookup> idxLookup = findIndexLookup(table, sel.where());
+        Optional<IndexLookup> idxLookup = findIndexLookup(table, sel.tableAlias(), sel.where());
 
         QueryPlan current;
         if (idxLookup.isPresent()) {

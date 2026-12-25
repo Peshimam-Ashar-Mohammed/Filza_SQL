@@ -36,6 +36,7 @@ public class CommandProcessor {
     private static final Set<String> FSQL_STATEMENT_STARTERS = Set.of(
             "MAKE", "OPEN", "CLOSE", "REMOVE", "ADD", "FIND", "CHANGE", "INSPECT", "COUNT",
             "SHOW", "PREVIEW", "UNDO", "BEGIN", "COMMIT", "ROLLBACK", "EXPLAIN", "PROFILE", "ANALYZE",
+            "CHECK", "REINDEX",
             "CREATE", "USE", "DROP", "INSERT", "SELECT", "UPDATE", "DELETE", "DESCRIBE", "DESC"
     );
 
@@ -44,11 +45,97 @@ public class CommandProcessor {
     );
 
     /**
-     * Returns {@code true} only when a line genuinely looks like an incomplete multi-line
-     * FSQL statement (unclosed {@code (} or {@code /*}, trailing {@code ,}, or dangling clause keyword).
-     * Complete/bare words like {@code show} or {@code srfbc} execute immediately so the user
-     * gets instant feedback or an instant error instead of being trapped at {@code ...>}.
+     * Returns {@code true} if {@code text} contains a statement-terminating {@code ;}
+     * outside single-quoted string literals and SQL comments.
      */
+    public boolean hasStatementTerminator(String text) {
+        if (text == null) {
+            return false;
+        }
+        boolean inString = false;
+        boolean inLineComment = false;
+        boolean inBlockComment = false;
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            char next = i + 1 < len ? text.charAt(i + 1) : '\0';
+            if (inLineComment) {
+                if (c == '\n') {
+                    inLineComment = false;
+                }
+                continue;
+            }
+            if (inBlockComment) {
+                if (c == '*' && next == '/') {
+                    inBlockComment = false;
+                    i++;
+                }
+                continue;
+            }
+            if (inString) {
+                if (c == '\'') {
+                    if (next == '\'') {
+                        i++; // escaped single quote ''
+                    } else {
+                        inString = false;
+                    }
+                }
+                continue;
+            }
+            if (c == '-' && next == '-') {
+                inLineComment = true;
+                i++;
+            } else if (c == '/' && next == '*') {
+                inBlockComment = true;
+                i++;
+            } else if (c == '\'') {
+                inString = true;
+            } else if (c == ';') {
+                // Complete if everything after ';' is whitespace or SQL comments
+                if (isOnlyWhitespaceOrComments(text, i + 1)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isOnlyWhitespaceOrComments(String text, int start) {
+        int len = text.length();
+        boolean inLineComment = false;
+        boolean inBlockComment = false;
+        for (int i = start; i < len; i++) {
+            char c = text.charAt(i);
+            char next = i + 1 < len ? text.charAt(i + 1) : '\0';
+            if (inLineComment) {
+                if (c == '\n') inLineComment = false;
+                continue;
+            }
+            if (inBlockComment) {
+                if (c == '*' && next == '/') {
+                    inBlockComment = false;
+                    i++;
+                }
+                continue;
+            }
+            if (Character.isWhitespace(c)) {
+                continue;
+            }
+            if (c == '-' && next == '-') {
+                inLineComment = true;
+                i++;
+                continue;
+            }
+            if (c == '/' && next == '*') {
+                inBlockComment = true;
+                i++;
+                continue;
+            }
+            return false;
+        }
+        return !inBlockComment;
+    }
+
     public boolean shouldContinueMultiline(String input) {
         if (!startsFsqlStatement(input)) {
             return false;
@@ -57,31 +144,55 @@ public class CommandProcessor {
         if (trimmed.startsWith("--")) {
             return false;
         }
-        if (trimmed.endsWith(",") || trimmed.endsWith("(")) {
-            return true;
-        }
-        // Unclosed block comment
-        int openComment = trimmed.lastIndexOf("/*");
-        int closeComment = trimmed.lastIndexOf("*/");
-        if (openComment > closeComment) {
-            return true;
-        }
-        // Unclosed parentheses outside single-quoted strings
-        int parenDepth = 0;
+        // Scan quote/comment/paren state cleanly (respecting '' escapes)
         boolean inString = false;
-        for (int i = 0; i < trimmed.length(); i++) {
+        boolean inLineComment = false;
+        boolean inBlockComment = false;
+        int parenDepth = 0;
+        char lastCodeChar = '\0';
+        int len = trimmed.length();
+        for (int i = 0; i < len; i++) {
             char c = trimmed.charAt(i);
-            if (c == '\'') {
-                inString = !inString;
-            } else if (!inString) {
-                if (c == '(') {
-                    parenDepth++;
-                } else if (c == ')') {
-                    parenDepth--;
+            char next = i + 1 < len ? trimmed.charAt(i + 1) : '\0';
+            if (inLineComment) {
+                if (c == '\n') inLineComment = false;
+                continue;
+            }
+            if (inBlockComment) {
+                if (c == '*' && next == '/') {
+                    inBlockComment = false;
+                    i++;
+                }
+                continue;
+            }
+            if (inString) {
+                if (c == '\'') {
+                    if (next == '\'') {
+                        i++;
+                    } else {
+                        inString = false;
+                        lastCodeChar = '\'';
+                    }
+                }
+                continue;
+            }
+            if (c == '-' && next == '-') {
+                inLineComment = true;
+                i++;
+            } else if (c == '/' && next == '*') {
+                inBlockComment = true;
+                i++;
+            } else if (c == '\'') {
+                inString = true;
+            } else {
+                if (c == '(') parenDepth++;
+                else if (c == ')') parenDepth--;
+                if (!Character.isWhitespace(c)) {
+                    lastCodeChar = c;
                 }
             }
         }
-        if (parenDepth > 0) {
+        if (inBlockComment || parenDepth > 0 || lastCodeChar == ',' || lastCodeChar == '(') {
             return true;
         }
         // Trailing continuation keyword (e.g. "ADD TO tracks VALUES")
@@ -262,6 +373,8 @@ public class CommandProcessor {
         System.out.println(LAVENDER + "  EXPLAIN          " + WHITE + "Show query execution plan (SeqScan / IndexScan)");
         System.out.println(LAVENDER + "  PROFILE          " + WHITE + "Measure execution time, rows scanned & pages read");
         System.out.println(LAVENDER + "  ANALYZE <table>  " + WHITE + "Update table & column cardinality statistics");
+        System.out.println(LAVENDER + "  CHECK DATABASE   " + WHITE + "Read-only integrity check (catalog, pages, indexes)");
+        System.out.println(LAVENDER + "  REINDEX <table>  " + WHITE + "Rebuild table B+ tree indexes safely from row data");
         System.out.println(LAVENDER + "  SHOW INDEXES     " + WHITE + "Inspect B+ tree indexes on a table");
         System.out.println(LAVENDER + "  SHOW TABLE STATUS " + WHITE + "View rows, pages, indexes & last analyzed time");
         System.out.println();

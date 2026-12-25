@@ -286,6 +286,12 @@ public class TableFile implements Closeable {
             if (crc.getValue() != storedCrc) {
                 throw new StorageCorruptionException("Header CRC32 mismatch in table file: " + path);
             }
+            if (pageCount < 1) {
+                throw new StorageCorruptionException("Corrupt pageCount (" + pageCount + ") in table file: " + path);
+            }
+            if (nextRowId < 1L) {
+                throw new StorageCorruptionException("Corrupt nextRowId (" + nextRowId + ") in table file: " + path);
+            }
             if ((long) pageCount * SlottedPage.PAGE_SIZE != fileSize) {
                 throw new StorageCorruptionException("Header pageCount (" + pageCount
                         + ") does not match file size (" + fileSize + "): " + path);

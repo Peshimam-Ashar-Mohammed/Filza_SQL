@@ -6,6 +6,7 @@ import com.filza.execution.QueryResult;
 import com.filza.history.HistoryManager;
 import com.filza.sql.ast.Statement;
 import com.filza.sql.parser.Parser;
+import com.filza.storage.IntegrityChecker;
 import com.filza.storage.StorageManager;
 import com.filza.storage.index.IndexManager;
 import com.filza.transaction.TransactionManager;
@@ -17,15 +18,16 @@ import java.util.List;
 /**
  * Core FilzaDB engine coordinator, usable independently of the CLI shell.
  * <p>
- * Wires together the persistent {@link Catalog}, page-based {@link StorageManager},
- * B+ tree {@link IndexManager}, WAL-backed {@link TransactionManager},
- * persistent {@link HistoryManager}, and {@link QueryExecutor}.
+ * Single-writer local embedded engine acquiring an exclusive process-level
+ * {@link DatabaseLock} on the configured data directory and serializing all
+ * operations via instance synchronization.
  * </p>
  */
-public class DatabaseEngine {
+public class DatabaseEngine implements AutoCloseable {
 
     private final EngineConfig config;
     private boolean running;
+    private DatabaseLock databaseLock;
     private Catalog catalog;
     private StorageManager storageManager;
     private IndexManager indexManager;
@@ -42,46 +44,69 @@ public class DatabaseEngine {
         this.config = config;
     }
 
-    public void start() {
+    public synchronized void start() {
         if (running) {
             return;
         }
 
-        this.catalog = new Catalog(config.dataDirectory());
-        this.catalog.load();
+        // Acquire exclusive process lock before reading or modifying any database file
+        DatabaseLock lock = DatabaseLock.acquire(config.dataDirectory());
+        try {
+            Catalog cat = new Catalog(config.dataDirectory(), config.limits());
+            cat.load();
 
-        this.storageManager = new StorageManager(config.dataDirectory());
-        this.indexManager = new IndexManager(storageManager);
-        WriteAheadLog wal = new WriteAheadLog(config.dataDirectory());
-        this.transactionManager = new TransactionManager(wal, catalog, storageManager, indexManager);
-        this.historyManager = new HistoryManager(config.dataDirectory());
-        this.historyManager.load();
+            StorageManager storage = new StorageManager(config.dataDirectory());
+            IndexManager indexes = new IndexManager(storage);
+            WriteAheadLog wal = new WriteAheadLog(config.dataDirectory(), config.limits());
+            TransactionManager txManager = new TransactionManager(wal, cat, storage, indexes);
+            HistoryManager history = new HistoryManager(config.dataDirectory(), config.limits());
+            history.load();
 
-        // Perform WAL crash recovery before accepting queries
-        this.lastRecoveryReport = transactionManager.recover();
+            // Perform WAL crash recovery before accepting queries
+            TransactionManager.RecoveryReport recovery = txManager.recover();
 
-        this.queryExecutor = new QueryExecutor(catalog, storageManager, indexManager, transactionManager, historyManager);
-        this.running = true;
+            this.databaseLock = lock;
+            this.catalog = cat;
+            this.storageManager = storage;
+            this.indexManager = indexes;
+            this.transactionManager = txManager;
+            this.historyManager = history;
+            this.lastRecoveryReport = recovery;
+            this.queryExecutor = new QueryExecutor(cat, storage, indexes, txManager, history, config.limits());
+            this.running = true;
 
-        System.out.println();
-        System.out.println("FilzaDB Engine initialized.");
-        System.out.println("Storage engine: Active (" + config.dataDirectory().toAbsolutePath().normalize() + ")");
-        System.out.println("Query language: FSQL");
-        if (lastRecoveryReport.redoneOperations() > 0 || lastRecoveryReport.undoneOperations() > 0) {
-            System.out.println("Recovery: redone=" + lastRecoveryReport.redoneOperations()
-                    + ", undone=" + lastRecoveryReport.undoneOperations());
+            if (!config.quiet()) {
+                System.out.println();
+                System.out.println("FilzaDB Engine initialized.");
+                System.out.println("Storage engine: Active (" + config.dataDirectory().toAbsolutePath().normalize() + ")");
+                System.out.println("Query language: FSQL");
+                if (recovery.redoneOperations() > 0 || recovery.undoneOperations() > 0) {
+                    System.out.println("Recovery: redone=" + recovery.redoneOperations()
+                            + ", undone=" + recovery.undoneOperations());
+                }
+                System.out.println();
+            }
+        } catch (RuntimeException e) {
+            // Release all acquired resources deterministically if startup fails
+            safeCloseQuietly();
+            lock.close();
+            throw e;
         }
-        System.out.println();
     }
 
     /**
      * Parses and executes one or more semicolon-separated FSQL statements.
      */
-    public List<QueryResult> execute(String sql) {
-        if (!running) {
-            throw new IllegalStateException("DatabaseEngine is not running");
+    public synchronized List<QueryResult> execute(String sql) {
+        ensureRunning();
+        if (sql == null) {
+            throw new IllegalArgumentException("SQL statement must not be null");
         }
-        List<Statement> statements = Parser.parse(sql);
+        if (sql.length() > config.limits().maxQueryLength()) {
+            throw new IllegalArgumentException("Query length (" + sql.length()
+                    + ") exceeds maximum allowed (" + config.limits().maxQueryLength() + " chars)");
+        }
+        List<Statement> statements = Parser.parse(sql, config.limits());
         List<QueryResult> results = new ArrayList<>(statements.size());
         for (Statement stmt : statements) {
             results.add(queryExecutor.execute(stmt, sql));
@@ -92,7 +117,7 @@ public class DatabaseEngine {
     /**
      * Parses and executes a single FSQL statement.
      */
-    public QueryResult executeSingle(String sql) {
+    public synchronized QueryResult executeSingle(String sql) {
         List<QueryResult> results = execute(sql);
         if (results.isEmpty()) {
             return QueryResult.messageOnly("No statement executed.", 0L);
@@ -100,47 +125,95 @@ public class DatabaseEngine {
         return results.get(results.size() - 1);
     }
 
-    public void shutdown() {
+    /**
+     * Runs a strictly read-only integrity check across catalog, table files, and B+ tree indexes.
+     */
+    public synchronized IntegrityChecker.IntegrityReport checkDatabase() {
+        ensureRunning();
+        return IntegrityChecker.check(catalog, storageManager, config.limits());
+    }
+
+    public synchronized void shutdown() {
         if (!running) {
             return;
         }
-        System.out.println();
-        System.out.println("Shutting down FilzaDB...");
+        if (!config.quiet()) {
+            System.out.println();
+            System.out.println("Shutting down FilzaDB...");
+        }
 
-        if (transactionManager != null && transactionManager.hasActiveTransaction()) {
-            transactionManager.rollback();
-        }
-        if (transactionManager != null) {
-            transactionManager.checkpoint();
-            transactionManager.close();
-        } else {
+        try {
+            if (transactionManager != null && transactionManager.hasActiveTransaction()) {
+                transactionManager.rollback();
+            }
+            if (transactionManager != null) {
+                transactionManager.checkpoint();
+                transactionManager.close();
+            } else {
+                if (storageManager != null) {
+                    storageManager.flushAll();
+                }
+                if (indexManager != null) {
+                    indexManager.flushAll();
+                }
+                if (catalog != null) {
+                    catalog.save();
+                }
+            }
+        } finally {
             if (storageManager != null) {
-                storageManager.flushAll();
+                storageManager.close();
             }
-            if (indexManager != null) {
-                indexManager.flushAll();
+            if (databaseLock != null) {
+                databaseLock.close();
+                databaseLock = null;
             }
-            if (catalog != null) {
-                catalog.save();
-            }
+            running = false;
         }
+
+        if (!config.quiet()) {
+            System.out.println("FilzaDB stopped successfully.");
+        }
+    }
+
+    @Override
+    public void close() {
+        shutdown();
+    }
+
+    /**
+     * Simulates an abrupt ungraceful stop WITHOUT rolling back or checkpointing WAL.
+     * Intended strictly for crash-recovery testing.
+     */
+    public synchronized void forceCloseForCrashTest() {
         if (storageManager != null) {
             storageManager.close();
         }
+        if (transactionManager != null) {
+            transactionManager.close();
+        }
+        if (databaseLock != null) {
+            databaseLock.close();
+            databaseLock = null;
+        }
         running = false;
-
-        System.out.println("FilzaDB stopped successfully.");
     }
 
-    public boolean isRunning() {
+    /** Exposes the transaction manager for deterministic crash-injection testing. */
+    public synchronized TransactionManager getTransactionManager() {
+        ensureRunning();
+        return transactionManager;
+    }
+
+    public synchronized boolean isRunning() {
         return running;
     }
 
-    public String getCurrentDatabaseName() {
+    public synchronized String getCurrentDatabaseName() {
         return catalog != null ? catalog.getCurrentDatabaseName() : null;
     }
 
-    public boolean hasActiveTransaction() {
+    public synchronized boolean hasActiveTransaction() {
         return transactionManager != null && transactionManager.hasActiveTransaction();
     }
 
@@ -148,7 +221,32 @@ public class DatabaseEngine {
         return config;
     }
 
-    public TransactionManager.RecoveryReport getLastRecoveryReport() {
+    public synchronized TransactionManager.RecoveryReport getLastRecoveryReport() {
         return lastRecoveryReport;
+    }
+
+    private void ensureRunning() {
+        if (!running) {
+            throw new IllegalStateException("DatabaseEngine is not running");
+        }
+    }
+
+    private void safeCloseQuietly() {
+        if (transactionManager != null) {
+            try {
+                transactionManager.close();
+            } catch (RuntimeException ignored) {
+                // Suppress secondary cleanup error so original startup error propagates
+            }
+            transactionManager = null;
+        }
+        if (storageManager != null) {
+            try {
+                storageManager.close();
+            } catch (RuntimeException ignored) {
+                // Suppress secondary cleanup error so original startup error propagates
+            }
+            storageManager = null;
+        }
     }
 }

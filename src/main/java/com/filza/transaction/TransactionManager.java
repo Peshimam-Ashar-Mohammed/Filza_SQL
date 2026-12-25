@@ -27,11 +27,28 @@ import java.util.Set;
  */
 public class TransactionManager implements Closeable {
 
+    /**
+     * Test-only deterministic crash simulation points (disabled by default in production).
+     */
+    public enum CrashPoint {
+        AFTER_WAL_APPEND,
+        AFTER_DATA_WRITE,
+        BEFORE_COMMIT_SYNC,
+        AFTER_COMMIT_SYNC
+    }
+
+    public static class SimulatedCrashException extends RuntimeException {
+        public SimulatedCrashException(CrashPoint point) {
+            super("Simulated crash at " + point);
+        }
+    }
+
     private final WriteAheadLog wal;
     private final Catalog catalog;
     private final StorageManager storageManager;
     private final IndexManager indexManager;
     private Transaction activeTransaction;
+    private CrashPoint armedCrashPoint;
 
     public TransactionManager(
             WriteAheadLog wal,
@@ -43,6 +60,58 @@ public class TransactionManager implements Closeable {
         this.catalog = catalog;
         this.storageManager = storageManager;
         this.indexManager = indexManager;
+    }
+
+    /** Arms a one-shot simulated crash hook for deterministic recovery tests. */
+    public void armCrashPoint(CrashPoint point) {
+        this.armedCrashPoint = point;
+    }
+
+    public void checkCrashPoint(CrashPoint point) {
+        if (armedCrashPoint == point) {
+            armedCrashPoint = null;
+            throw new SimulatedCrashException(point);
+        }
+    }
+
+    public long beginAutoTx() {
+        long txId = wal.allocateTxId();
+        wal.append(txId, WalRecord.OpType.BEGIN, "", "", 0L, null, null, false);
+        return txId;
+    }
+
+    public WalRecord logMutation(
+            long txId,
+            WalRecord.OpType opType,
+            String dbName,
+            String tableName,
+            long rowId,
+            byte[] beforeImage,
+            byte[] afterImage
+    ) {
+        WalRecord rec = wal.append(txId, opType, dbName, tableName, rowId, beforeImage, afterImage, false);
+        if (hasActiveTransaction() && activeTransaction.getTxId() == txId) {
+            activeTransaction.addRecord(rec);
+        }
+        checkCrashPoint(CrashPoint.AFTER_WAL_APPEND);
+        return rec;
+    }
+
+    public void commitAutoTx(long txId) {
+        storageManager.flushAll();
+        indexManager.flushAll();
+        checkCrashPoint(CrashPoint.BEFORE_COMMIT_SYNC);
+        wal.append(txId, WalRecord.OpType.COMMIT, "", "", 0L, null, null, true);
+        checkCrashPoint(CrashPoint.AFTER_COMMIT_SYNC);
+    }
+
+    public void abortAutoTx(long txId, List<WalRecord> loggedRecords) {
+        for (int i = loggedRecords.size() - 1; i >= 0; i--) {
+            undoRecord(loggedRecords.get(i));
+        }
+        storageManager.flushAll();
+        indexManager.flushAll();
+        wal.append(txId, WalRecord.OpType.ROLLBACK, "", "", 0L, null, null, true);
     }
 
     public boolean hasActiveTransaction() {
@@ -94,9 +163,11 @@ public class TransactionManager implements Closeable {
         long txId = activeTransaction.getTxId();
         storageManager.flushAll();
         indexManager.flushAll();
+        checkCrashPoint(CrashPoint.BEFORE_COMMIT_SYNC);
         wal.append(txId, WalRecord.OpType.COMMIT, "", "", 0L, null, null, true);
         activeTransaction.markClosed();
         activeTransaction = null;
+        checkCrashPoint(CrashPoint.AFTER_COMMIT_SYNC);
         return txId;
     }
 
@@ -178,6 +249,9 @@ public class TransactionManager implements Closeable {
         TableContext ctx = ctxOpt.get();
         return switch (r.opType()) {
             case INSERT -> {
+                if (r.afterImage().length == 0) {
+                    throw new com.filza.storage.StorageCorruptionException("WAL INSERT record LSN " + r.lsn() + " has empty afterImage");
+                }
                 if (ctx.tableFile.findByRowId(r.rowId()).isPresent()) {
                     yield false;
                 }
@@ -186,6 +260,9 @@ public class TransactionManager implements Closeable {
                 yield true;
             }
             case UPDATE -> {
+                if (r.afterImage().length == 0) {
+                    throw new com.filza.storage.StorageCorruptionException("WAL UPDATE record LSN " + r.lsn() + " has empty afterImage");
+                }
                 Optional<StoredRecord> current = ctx.tableFile.findByRowId(r.rowId());
                 Object[] newVals = RecordCodec.decode(ctx.schema, r.afterImage()).values();
                 if (current.isPresent()) {
@@ -227,6 +304,9 @@ public class TransactionManager implements Closeable {
                 yield true;
             }
             case UPDATE -> {
+                if (r.beforeImage().length == 0) {
+                    throw new com.filza.storage.StorageCorruptionException("WAL UPDATE record LSN " + r.lsn() + " has empty beforeImage");
+                }
                 Object[] oldVals = RecordCodec.decode(ctx.schema, r.beforeImage()).values();
                 Optional<StoredRecord> current = ctx.tableFile.findByRowId(r.rowId());
                 if (current.isPresent()) {
@@ -239,6 +319,9 @@ public class TransactionManager implements Closeable {
                 yield true;
             }
             case DELETE -> {
+                if (r.beforeImage().length == 0) {
+                    throw new com.filza.storage.StorageCorruptionException("WAL DELETE record LSN " + r.lsn() + " has empty beforeImage");
+                }
                 if (ctx.tableFile.findByRowId(r.rowId()).isPresent()) {
                     yield false;
                 }

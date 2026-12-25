@@ -37,12 +37,23 @@ public final class SelectOperator {
             Map<String, TableRows> joinTables,
             QueryOptimizer optimizer
     ) {
+        return execute(sel, null, null, initialRows, joinTables, optimizer);
+    }
+
+    public static SelectOutput execute(
+            Statement.Select sel,
+            TableMetadata baseSchema,
+            String baseAlias,
+            List<RowContext> initialRows,
+            Map<String, TableRows> joinTables,
+            QueryOptimizer optimizer
+    ) {
         List<RowContext> working = new ArrayList<>(initialRows);
 
         // Joins (nested loop join supporting INNER, LEFT, RIGHT)
         for (Statement.JoinClause join : sel.joins()) {
             TableRows rightData = joinTables.get(join.tableName().toLowerCase(Locale.ROOT));
-            working = performJoin(working, rightData, join);
+            working = performJoin(working, baseSchema, baseAlias, rightData, join);
         }
 
         // WHERE filter
@@ -100,7 +111,13 @@ public final class SelectOperator {
     private record ProjectedRow(Object[] values, RowContext ctx) {
     }
 
-    private static List<RowContext> performJoin(List<RowContext> leftRows, TableRows right, Statement.JoinClause join) {
+    private static List<RowContext> performJoin(
+            List<RowContext> leftRows,
+            TableMetadata baseSchema,
+            String baseAlias,
+            TableRows right,
+            Statement.JoinClause join
+    ) {
         String rightAlias = join.alias() != null ? join.alias() : right.schema().getName();
         List<RowContext> result = new ArrayList<>();
         boolean[] rightMatched = new boolean[right.rows().size()];
@@ -125,19 +142,30 @@ public final class SelectOperator {
             }
         }
 
-        if (join.type() == Statement.JoinType.RIGHT && !leftRows.isEmpty()) {
-            // Build an empty left context mirroring the first left row's column entries
-            RowContext sampleLeft = leftRows.get(0);
-            for (int r = 0; r < right.rows().size(); r++) {
-                if (!rightMatched[r]) {
-                    RowContext emptyLeft = emptyContextLike(sampleLeft);
-                    RowContext rightCtx = new RowContext();
-                    rightCtx.addTableRow(rightAlias, right.schema(), right.rows().get(r));
-                    result.add(RowContext.combine(emptyLeft, rightCtx));
+        if (join.type() == Statement.JoinType.RIGHT) {
+            RowContext emptyLeft = !leftRows.isEmpty()
+                    ? emptyContextLike(leftRows.get(0))
+                    : emptyContextFromSchema(baseSchema, baseAlias);
+            if (emptyLeft != null) {
+                for (int r = 0; r < right.rows().size(); r++) {
+                    if (!rightMatched[r]) {
+                        RowContext rightCtx = new RowContext();
+                        rightCtx.addTableRow(rightAlias, right.schema(), right.rows().get(r));
+                        result.add(RowContext.combine(emptyLeft, rightCtx));
+                    }
                 }
             }
         }
         return result;
+    }
+
+    private static RowContext emptyContextFromSchema(TableMetadata schema, String alias) {
+        if (schema == null) {
+            return null;
+        }
+        RowContext empty = new RowContext();
+        empty.addTableRow(alias != null ? alias : schema.getName(), schema, new Object[schema.getColumns().size()]);
+        return empty;
     }
 
     private static RowContext emptyContextLike(RowContext sample) {

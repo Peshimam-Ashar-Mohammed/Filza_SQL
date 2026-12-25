@@ -44,6 +44,8 @@ public class SemanticAnalyzer {
             case Statement.DescribeTable d -> requireTableInCurrentDb(d.tableName());
             case Statement.CountRows cr -> requireTableInCurrentDb(cr.tableName());
             case Statement.AnalyzeTable at -> requireTableInCurrentDb(at.tableName());
+            case Statement.ReindexTable rt -> requireTableInCurrentDb(rt.tableName());
+            case Statement.CheckDatabase ignored -> { }
             case Statement.ShowIndexes si -> requireTableInCurrentDb(si.tableName());
             case Statement.CreateIndex ci -> validateCreateIndex(ci);
             case Statement.DropIndex di -> validateDropIndex(di);

@@ -7,6 +7,16 @@ All notable changes to FilzaDB are documented in this file.
 Complete initial functional release of FilzaDB built from scratch in Java 21.
 
 ### Added
+- **Production Hardening:**
+  - `docs/PRODUCTION_AUDIT.md`, `RELIABILITY.md`, `TESTING.md`, `LIMITATIONS.md`, `RELEASE_CHECKLIST.md`.
+  - `StorageLimits` & `BinaryIo` (bounded allocations, no trailing bytes, fsync+atomic replace, strict identifier/Windows reserved-name/path-containment checks).
+  - `DatabaseLock` (OS-level exclusive `.filzadb.lock`), `DatabaseEngine` implements `AutoCloseable` with `synchronized` API and quiet embedded config.
+  - `IntegrityChecker`, read-only `CHECK DATABASE;`, and explicit `REINDEX <table>;`.
+  - `BPlusTree.validateInvariants()` and dirty-index batch flushing (**~38.7× faster** 1,000-row bulk insert: `2186 ms` → `56.43 ms`).
+  - True WAL-before-data ordering, empty-image rejection on recovery, and deterministic `CrashPoint` recovery tests.
+  - Conflict-safe `UNDO` pre-flight validation (`afterImage` & unique constraints).
+  - Query correctness fixes: 3-valued `NULL` comparisons, checked integer overflow, ambiguous JOIN column errors, empty-left `RIGHT JOIN`, optimizer table-qualifier checks, `LIKE` escaping.
+  - Quote/comment-aware multiline statement terminator (`;`) and wide/multiline cell sanitization in `TableFormatter`.
 - **Native FSQL Language Redesign:** Added human-readable native syntax (`MAKE`, `OPEN`, `CLOSE DATABASE`, `REMOVE`, `ADD TO`, `FIND ... IN`, `SORT BY`, `CHANGE ... SET`, `INSPECT`, `COUNT <table>`) compiling into the exact same AST and execution pipeline as SQL-compatible syntax.
 - **Smart Errors & Safety Guards:** Added `ErrorSuggester` (Levenshtein "Did you mean?" suggestions), available database/table lists on missing-object errors, disambiguation hints for `REMOVE`, and safety blocking of unguarded `REMOVE FROM <table>;` / `DELETE FROM <table>;` without `WHERE`.
 - **Beginner CLI Experience:** Dynamic prompt (`filza>`, `music>`, `music [TX]>`), `GUIDE`, `EXAMPLES`, categorized `HELP`, topic-specific `HELP <topic>`, native-first `SYNTAXES`, and `QUICKSTART.md`.

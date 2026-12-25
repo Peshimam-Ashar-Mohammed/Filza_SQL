@@ -3,6 +3,8 @@ package com.filza.storage.index;
 import com.filza.catalog.DataType;
 import com.filza.storage.StorageCorruptionException;
 import com.filza.storage.StorageException;
+import com.filza.storage.StorageLimits;
+import com.filza.storage.codec.BinaryIo;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -11,13 +13,12 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.CRC32;
 
 /**
@@ -188,9 +189,97 @@ public class BPlusTree {
         return h;
     }
 
+    /**
+     * Verifies all B+ tree structural invariants: balanced leaf depth, sorted keys,
+     * acyclic leaf linked list, accurate entry count, and uniqueness constraints.
+     *
+     * @throws StorageCorruptionException if any invariant is violated
+     */
+    public void validateInvariants() {
+        int[] leafDepth = {-1};
+        long[] counted = {0L};
+        List<LeafNode> treeLeaves = new ArrayList<>();
+        validateNode(root, 0, leafDepth, counted, treeLeaves, null, null);
+
+        if (counted[0] != entryCount) {
+            throw new StorageCorruptionException("B+ tree entryCount mismatch: expected " + entryCount + ", counted " + counted[0]);
+        }
+
+        // Verify leaf linked-list matches left-to-right tree traversal with no cycles
+        Set<LeafNode> visited = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        LeafNode curr = leftmostLeaf();
+        int chainIndex = 0;
+        while (curr != null) {
+            if (!visited.add(curr)) {
+                throw new StorageCorruptionException("Cycle detected in B+ tree leaf linked list");
+            }
+            if (chainIndex >= treeLeaves.size() || treeLeaves.get(chainIndex) != curr) {
+                throw new StorageCorruptionException("B+ tree leaf linked list out of sync with internal nodes at leaf " + chainIndex);
+            }
+            chainIndex++;
+            curr = curr.next;
+        }
+        if (chainIndex != treeLeaves.size()) {
+            throw new StorageCorruptionException("B+ tree leaf linked list length mismatch: " + chainIndex + " vs " + treeLeaves.size());
+        }
+    }
+
+    private void validateNode(
+            Node node,
+            int depth,
+            int[] leafDepth,
+            long[] counted,
+            List<LeafNode> treeLeaves,
+            Object lowerBound,
+            Object upperBound
+    ) {
+        if (node instanceof LeafNode leaf) {
+            if (leafDepth[0] == -1) {
+                leafDepth[0] = depth;
+            } else if (leafDepth[0] != depth) {
+                throw new StorageCorruptionException("Unbalanced B+ tree leaf depth: " + depth + " vs " + leafDepth[0]);
+            }
+            if (leaf.keys.size() != leaf.values.size()) {
+                throw new StorageCorruptionException("B+ tree leaf keys/values size mismatch");
+            }
+            Object prevKey = null;
+            for (int i = 0; i < leaf.keys.size(); i++) {
+                Object key = leaf.keys.get(i);
+                if (prevKey != null && compareKeys(prevKey, key) >= 0) {
+                    throw new StorageCorruptionException("B+ tree leaf keys not strictly sorted: " + prevKey + " >= " + key);
+                }
+                if (lowerBound != null && compareKeys(key, lowerBound) < 0) {
+                    throw new StorageCorruptionException("B+ tree key " + key + " violates lower routing bound " + lowerBound);
+                }
+                if (upperBound != null && compareKeys(key, upperBound) >= 0) {
+                    throw new StorageCorruptionException("B+ tree key " + key + " violates upper routing bound " + upperBound);
+                }
+                List<Long> rowIds = leaf.values.get(i);
+                if (rowIds.isEmpty()) {
+                    throw new StorageCorruptionException("B+ tree leaf key " + key + " has empty rowId list");
+                }
+                if (unique && rowIds.size() > 1) {
+                    throw new StorageCorruptionException("Unique B+ tree key " + key + " has duplicate rowIds: " + rowIds);
+                }
+                counted[0] += rowIds.size();
+                prevKey = key;
+            }
+            treeLeaves.add(leaf);
+            return;
+        }
+        InternalNode internal = (InternalNode) node;
+        if (internal.children.size() != internal.keys.size() + 1) {
+            throw new StorageCorruptionException("B+ tree internal node children/keys mismatch");
+        }
+        for (int i = 0; i < internal.children.size(); i++) {
+            Object childLower = (i == 0) ? lowerBound : internal.keys.get(i - 1);
+            Object childUpper = (i == internal.keys.size()) ? upperBound : internal.keys.get(i);
+            validateNode(internal.children.get(i), depth + 1, leafDepth, counted, treeLeaves, childLower, childUpper);
+        }
+    }
+
     public void save(Path file) {
         try {
-            Files.createDirectories(file.getParent());
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             try (DataOutputStream out = new DataOutputStream(baos)) {
                 out.writeByte(keyType.getCode());
@@ -214,25 +303,18 @@ public class BPlusTree {
             buf.put(payload);
             buf.putInt((int) crc.getValue());
 
-            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-            Files.write(tmp, buf.array());
-            try {
-                Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-            }
+            BinaryIo.writeAtomic(file, buf.array());
         } catch (IOException e) {
             throw new StorageException("Failed to save B+ tree index to " + file, e);
         }
     }
 
     public static BPlusTree load(Path file) {
-        byte[] allBytes;
-        try {
-            allBytes = Files.readAllBytes(file);
-        } catch (IOException e) {
-            throw new StorageException("Failed to read B+ tree index file: " + file, e);
-        }
+        return load(file, StorageLimits.defaults());
+    }
+
+    public static BPlusTree load(Path file, StorageLimits limits) {
+        byte[] allBytes = BinaryIo.readFileBounded(file, limits.maxPayloadBytes() + 64L, "index file");
         if (allBytes.length < MAGIC.length + 2 + 4 + 4) {
             throw new StorageCorruptionException("Truncated index file: " + file);
         }
@@ -249,7 +331,7 @@ public class BPlusTree {
             throw new StorageCorruptionException("Unsupported index format version: " + version);
         }
         int payloadLen = buf.getInt();
-        if (payloadLen < 0 || buf.remaining() != payloadLen + 4) {
+        if (payloadLen < 0 || payloadLen > limits.maxPayloadBytes() || buf.remaining() != payloadLen + 4) {
             throw new StorageCorruptionException("Corrupt index file length: " + file);
         }
         byte[] payload = new byte[payloadLen];
@@ -266,15 +348,23 @@ public class BPlusTree {
             DataType type = DataType.fromCode(in.readByte());
             boolean unique = in.readBoolean();
             int order = in.readInt();
-            int count = in.readInt();
+            if (order < 3 || order > limits.maxIndexOrder()) {
+                throw new StorageCorruptionException("Corrupt B+ tree order " + order + " in index file: " + file);
+            }
+            int count = BinaryIo.readBoundedCount(in, limits.maxIndexEntries(), "index entry");
             BPlusTree tree = new BPlusTree(type, unique, order);
             for (int i = 0; i < count; i++) {
-                Object key = readKey(in, type);
+                Object key = readKey(in, type, limits);
                 long rowId = in.readLong();
-                tree.insert(key, rowId);
+                try {
+                    tree.insert(key, rowId);
+                } catch (StorageException e) {
+                    throw new StorageCorruptionException("Corrupt duplicate key in unique index file: " + file);
+                }
             }
+            BinaryIo.verifyNoTrailingBytes(in, "index payload");
             return tree;
-        } catch (IOException e) {
+        } catch (IOException | com.filza.catalog.CatalogException e) {
             throw new StorageCorruptionException("Corrupt payload in index file: " + file);
         }
     }
@@ -293,23 +383,13 @@ public class BPlusTree {
         }
     }
 
-    private static Object readKey(DataInputStream in, DataType type) throws IOException {
+    private static Object readKey(DataInputStream in, DataType type, StorageLimits limits) throws IOException {
         return switch (type) {
             case INT -> in.readInt();
             case BIGINT -> in.readLong();
             case DECIMAL -> in.readDouble();
             case BOOLEAN -> in.readBoolean();
-            case TEXT -> {
-                int len = in.readInt();
-                if (len < 0) {
-                    throw new StorageCorruptionException("Negative key length in index file");
-                }
-                byte[] utf8 = in.readNBytes(len);
-                if (utf8.length != len) {
-                    throw new StorageCorruptionException("Truncated TEXT key in index file");
-                }
-                yield new String(utf8, StandardCharsets.UTF_8);
-            }
+            case TEXT -> BinaryIo.readBoundedString(in, limits.maxStringBytes(), "index TEXT key");
         };
     }
 

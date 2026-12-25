@@ -33,7 +33,9 @@ public sealed interface Statement permits
         Statement.Undo,
         Statement.Explain,
         Statement.Profile,
-        Statement.AnalyzeTable {
+        Statement.AnalyzeTable,
+        Statement.CheckDatabase,
+        Statement.ReindexTable {
 
     enum JoinType { INNER, LEFT, RIGHT }
 
@@ -178,5 +180,13 @@ public sealed interface Statement permits
     }
 
     record AnalyzeTable(String tableName) implements Statement {
+    }
+
+    /** Strictly read-only integrity check across catalog, tables, and indexes. */
+    record CheckDatabase() implements Statement {
+    }
+
+    /** Explicitly rebuilds all B+ tree indexes for a table from its persisted rows. */
+    record ReindexTable(String tableName) implements Statement {
     }
 }

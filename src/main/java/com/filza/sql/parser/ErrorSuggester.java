@@ -13,7 +13,7 @@ public final class ErrorSuggester {
 
     private static final List<String> STATEMENT_KEYWORDS = List.of(
             "MAKE", "OPEN", "CLOSE", "REMOVE", "ADD", "FIND", "CHANGE", "INSPECT", "COUNT",
-            "SHOW", "PREVIEW", "UNDO", "BEGIN", "COMMIT", "ROLLBACK", "EXPLAIN", "PROFILE", "ANALYZE",
+            "SHOW", "PREVIEW", "UNDO", "BEGIN", "COMMIT", "ROLLBACK", "EXPLAIN", "PROFILE", "ANALYZE", "CHECK", "REINDEX",
             "CREATE", "USE", "DROP", "INSERT", "SELECT", "UPDATE", "DELETE", "DESCRIBE",
             "HELP", "GUIDE", "EXAMPLES", "SYNTAXES", "STATUS", "VERSION", "ABOUT", "SYSINFO", "CLEAR", "BANNER", "TIME", "EXIT"
     );

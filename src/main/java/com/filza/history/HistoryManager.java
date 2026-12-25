@@ -2,6 +2,8 @@ package com.filza.history;
 
 import com.filza.storage.StorageCorruptionException;
 import com.filza.storage.StorageException;
+import com.filza.storage.StorageLimits;
+import com.filza.storage.codec.BinaryIo;
 import com.filza.transaction.wal.WalRecord;
 
 import java.io.ByteArrayInputStream;
@@ -11,10 +13,8 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -31,11 +31,17 @@ public class HistoryManager {
     private static final short FORMAT_VERSION = 1;
 
     private final Path historyFile;
+    private final StorageLimits limits;
     private final List<HistoryEntry> entries = new ArrayList<>();
     private long nextOperationId = 1L;
 
     public HistoryManager(Path dataDirectory) {
+        this(dataDirectory, StorageLimits.defaults());
+    }
+
+    public HistoryManager(Path dataDirectory, StorageLimits limits) {
         this.historyFile = dataDirectory.resolve("history.flog");
+        this.limits = limits;
     }
 
     public void load() {
@@ -44,12 +50,7 @@ public class HistoryManager {
         if (!Files.exists(historyFile)) {
             return;
         }
-        byte[] allBytes;
-        try {
-            allBytes = Files.readAllBytes(historyFile);
-        } catch (IOException e) {
-            throw new StorageException("Failed to read history file: " + historyFile, e);
-        }
+        byte[] allBytes = BinaryIo.readFileBounded(historyFile, limits.maxPayloadBytes() + 64L, "history file");
         if (allBytes.length < MAGIC.length + 2 + 4 + 4) {
             throw new StorageCorruptionException("Truncated history file: " + historyFile);
         }
@@ -66,7 +67,7 @@ public class HistoryManager {
             throw new StorageCorruptionException("Unsupported history format version: " + version);
         }
         int payloadLen = buf.getInt();
-        if (payloadLen < 0 || buf.remaining() != payloadLen + 4) {
+        if (payloadLen < 0 || payloadLen > limits.maxPayloadBytes() || buf.remaining() != payloadLen + 4) {
             throw new StorageCorruptionException("Corrupt history file length: " + historyFile);
         }
         byte[] payload = new byte[payloadLen];
@@ -80,7 +81,7 @@ public class HistoryManager {
         }
 
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(payload))) {
-            int count = in.readInt();
+            int count = BinaryIo.readBoundedCount(in, limits.maxHistoryEntries(), "history entry");
             for (int i = 0; i < count; i++) {
                 long opId = in.readLong();
                 long ts = in.readLong();
@@ -89,8 +90,8 @@ public class HistoryManager {
                 String tbl = readString(in);
                 String summary = readString(in);
                 boolean undone = in.readBoolean();
-                int changeCount = in.readInt();
-                List<WalRecord> changes = new ArrayList<>(changeCount);
+                int changeCount = BinaryIo.readBoundedCount(in, limits.maxChangesPerHistoryEntry(), "history change");
+                List<WalRecord> changes = new ArrayList<>(Math.min(changeCount, 1024));
                 for (int c = 0; c < changeCount; c++) {
                     long lsn = in.readLong();
                     long txId = in.readLong();
@@ -98,8 +99,8 @@ public class HistoryManager {
                     String cDb = readString(in);
                     String cTbl = readString(in);
                     long rowId = in.readLong();
-                    byte[] before = in.readNBytes(in.readInt());
-                    byte[] after = in.readNBytes(in.readInt());
+                    byte[] before = BinaryIo.readBoundedBytes(in, limits.maxRecordBytes(), "history beforeImage");
+                    byte[] after = BinaryIo.readBoundedBytes(in, limits.maxRecordBytes(), "history afterImage");
                     changes.add(new WalRecord(lsn, txId, recOp, cDb, cTbl, rowId, before, after));
                 }
                 entries.add(new HistoryEntry(opId, ts, opType, db, tbl, summary, changes, undone));
@@ -107,14 +108,14 @@ public class HistoryManager {
                     nextOperationId = opId + 1;
                 }
             }
-        } catch (IOException e) {
+            BinaryIo.verifyNoTrailingBytes(in, "history payload");
+        } catch (IOException | IllegalArgumentException e) {
             throw new StorageCorruptionException("Corrupt payload in history file: " + historyFile);
         }
     }
 
     public synchronized void save() {
         try {
-            Files.createDirectories(historyFile.getParent());
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             try (DataOutputStream out = new DataOutputStream(baos)) {
                 out.writeInt(entries.size());
@@ -152,13 +153,7 @@ public class HistoryManager {
             buf.put(payload);
             buf.putInt((int) crc.getValue());
 
-            Path tmp = historyFile.resolveSibling(historyFile.getFileName() + ".tmp");
-            Files.write(tmp, buf.array());
-            try {
-                Files.move(tmp, historyFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(tmp, historyFile, StandardCopyOption.REPLACE_EXISTING);
-            }
+            BinaryIo.writeAtomic(historyFile, buf.array());
         } catch (IOException e) {
             throw new StorageException("Failed to persist history file: " + historyFile, e);
         }
@@ -182,6 +177,10 @@ public class HistoryManager {
                 false
         );
         entries.add(entry);
+        // Evict oldest entries only when exceeding configured history limit
+        while (entries.size() > limits.maxHistoryEntries()) {
+            entries.remove(0);
+        }
         save();
         return entry;
     }
@@ -214,9 +213,7 @@ public class HistoryManager {
         out.write(bytes);
     }
 
-    private static String readString(DataInputStream in) throws IOException {
-        int len = in.readInt();
-        byte[] bytes = in.readNBytes(len);
-        return new String(bytes, StandardCharsets.UTF_8);
+    private String readString(DataInputStream in) throws IOException {
+        return BinaryIo.readBoundedString(in, limits.maxStringBytes(), "history string");
     }
 }

@@ -75,7 +75,7 @@ public class Shell {
                 }
 
                 // Only enter multi-line '...>' buffering when the statement actually looks incomplete
-                if (buffer.length() == 0 && !trimmed.endsWith(";") && !processor.shouldContinueMultiline(trimmed)) {
+                if (buffer.length() == 0 && !processor.hasStatementTerminator(trimmed) && !processor.shouldContinueMultiline(trimmed)) {
                     if (!processor.process(trimmed)) {
                         break;
                     }
@@ -87,7 +87,7 @@ public class Shell {
                 }
                 buffer.append(line);
 
-                if (trimmed.endsWith(";")) {
+                if (processor.hasStatementTerminator(buffer.toString())) {
                     String sql = buffer.toString();
                     buffer.setLength(0);
                     if (!processor.process(sql)) {

@@ -2,6 +2,8 @@ package com.filza.transaction.wal;
 
 import com.filza.storage.StorageCorruptionException;
 import com.filza.storage.StorageException;
+import com.filza.storage.StorageLimits;
+import com.filza.storage.codec.BinaryIo;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -32,12 +34,18 @@ public class WriteAheadLog implements Closeable {
     private static final int FILE_HEADER_SIZE = MAGIC.length + 2;
 
     private final Path path;
+    private final StorageLimits limits;
     private FileChannel channel;
     private long nextLsn = 1L;
     private long nextTxId = 1L;
 
     public WriteAheadLog(Path dataDirectory) {
+        this(dataDirectory, StorageLimits.defaults());
+    }
+
+    public WriteAheadLog(Path dataDirectory, StorageLimits limits) {
         this.path = dataDirectory.resolve("filza.wal");
+        this.limits = limits;
         open();
     }
 
@@ -140,8 +148,11 @@ public class WriteAheadLog implements Closeable {
                 readFully(lenBuf, pos);
                 lenBuf.flip();
                 int payloadLen = lenBuf.getInt();
-                if (payloadLen <= 0 || pos + 4 + payloadLen + 4 > fileSize) {
-                    // Truncated tail record from a simulated mid-write crash: stop cleanly here
+                if (payloadLen <= 0 || payloadLen > limits.maxPayloadBytes() || pos + 4L + payloadLen + 4L > fileSize) {
+                    // Truncated or oversized tail record from a mid-write crash: stop cleanly at last valid boundary
+                    if (payloadLen > limits.maxPayloadBytes()) {
+                        throw new StorageCorruptionException("Corrupt WAL record payload length " + payloadLen + " at offset " + pos);
+                    }
                     break;
                 }
                 ByteBuffer payloadBuf = ByteBuffer.allocate(payloadLen);
@@ -187,11 +198,12 @@ public class WriteAheadLog implements Closeable {
             String dbName = readString(in);
             String tableName = readString(in);
             long rowId = in.readLong();
-            int beforeLen = in.readInt();
-            byte[] before = in.readNBytes(beforeLen);
-            int afterLen = in.readInt();
-            byte[] after = in.readNBytes(afterLen);
+            byte[] before = BinaryIo.readBoundedBytes(in, limits.maxRecordBytes(), "WAL beforeImage");
+            byte[] after = BinaryIo.readBoundedBytes(in, limits.maxRecordBytes(), "WAL afterImage");
+            BinaryIo.verifyNoTrailingBytes(in, "WAL record payload");
             return new WalRecord(lsn, txId, op, dbName, tableName, rowId, before, after);
+        } catch (IllegalArgumentException e) {
+            throw new StorageCorruptionException("Invalid WAL record: " + e.getMessage());
         }
     }
 
@@ -242,10 +254,8 @@ public class WriteAheadLog implements Closeable {
         out.write(bytes);
     }
 
-    private static String readString(java.io.DataInputStream in) throws IOException {
-        int len = in.readInt();
-        byte[] bytes = in.readNBytes(len);
-        return new String(bytes, StandardCharsets.UTF_8);
+    private String readString(java.io.DataInputStream in) throws IOException {
+        return BinaryIo.readBoundedString(in, limits.maxStringBytes(), "WAL string");
     }
 
     @Override
